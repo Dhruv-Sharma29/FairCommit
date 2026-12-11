@@ -5,9 +5,14 @@ Run from the root of a git repo. Settings come from FC_* environment variables
 (the action sets them from its inputs). With FC_README unset it only prints the table.
 Python 3.9+ and stdlib only, so it runs on stock GitHub Ubuntu runners.
 """
+import html
+import json
 import os
+import re
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 
 DEFAULT_EXCLUDES = [
     "**/*.xcodeproj/**",
@@ -93,15 +98,66 @@ def collect(excludes, since="", include_merges=False, ignored=(), extensions=(".
     return stats
 
 
-def render(stats, max_rows, label="Swift"):
-    rows = sorted(stats.values(), key=lambda s: (-s["added"], -s["commits"], s["name"].lower()))
-    lines = [
-        f"| Contributor | Commits | {label} + | {label} − | Files touched |",
-        "|---|---:|---:|---:|---:|",
-    ]
-    for s in rows[:max_rows]:
-        name = s["name"].replace("|", "\\|")
-        lines.append(f"| {name} | {s['commits']} | {s['added']} | {s['removed']} | {len(s['files'])} |")
+LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+NOREPLY = re.compile(r"^(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com$", re.I)
+
+
+def ranked(stats):
+    """[(email, stats)] sorted by lines added, then commits, then name."""
+    return sorted(stats.items(), key=lambda kv: (-kv[1]["added"], -kv[1]["commits"], kv[1]["name"].lower()))
+
+
+def login_for(email, token="", repo=""):
+    """GitHub login for a commit email, or None. Noreply emails need no network."""
+    m = NOREPLY.match(email)
+    if m:
+        return m.group(1)
+    if not (token and repo):
+        return None
+    url = f"https://api.github.com/repos/{repo}/commits?per_page=1&author={urllib.parse.quote(email)}"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
+                                               "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            commits = json.load(r)
+        login = (commits[0].get("author") or {}).get("login") if commits else None
+    except (OSError, ValueError, LookupError):  # network, JSON or shape problems: just skip the avatar
+        return None
+    return login if login and LOGIN.match(login) else None
+
+
+def md_escape(text):
+    """Make a git author name safe inside a Markdown table cell."""
+    return re.sub(r"([\\`*_\[\]|])", r"\\\1", html.escape(text, quote=False))
+
+
+def bar(share, width=10):
+    filled = round(share * width)
+    return "█" * filled + "▁" * (width - filled)  # ▁ track reads cleaner than ░ in both themes
+
+
+def render(stats, max_rows, label="Swift", logins=None):
+    logins = logins or {}
+    rows = ranked(stats)
+    total = sum(s["added"] for s in stats.values())
+    show_avatars = any(logins.get(email) for email, _ in rows[:max_rows])
+    head = (["|   "] if show_avatars else []) + [f"| Contributor | {label} written | Share | Commits | Files |"]
+    align = ([":-:|"] if show_avatars else []) + [":--|--:|:--|--:|--:|"]
+    lines = ["".join(head), "|" + "".join(align)]
+    for email, s in rows[:max_rows]:
+        name, login = md_escape(s["name"]), logins.get(email)
+        who = f"[**{name}**](https://github.com/{login})" if login else f"**{name}**"
+        # Our own profile link; a bare <img> gets auto-linked to the image file by GitHub.
+        avatar = (f'| <a href="https://github.com/{login}"><img src="https://github.com/{login}.png?size=64" '
+                  'width="32" height="32" alt=""></a> '
+                  if login else "|  ") if show_avatars else ""
+        share = s["added"] / total if total else 0
+        lines.append(f"{avatar}| {who} | +{s['added']:,} / −{s['removed']:,} | `{bar(share)}` {share:.0%} "
+                     f"| {s['commits']:,} | {len(s['files']):,} |")
+    people = len(rows)
+    more = f" ({people - max_rows} more not shown)" if people > max_rows else ""
+    lines += ["", f"<sub>{people} contributor{'s' if people != 1 else ''}{more} · {total:,} {label} lines added · "
+                  "counted by [FairCommit](https://github.com/marketplace/actions/faircommit)</sub>"]
     return "\n".join(lines)
 
 
@@ -122,11 +178,15 @@ def main():
     excludes = DEFAULT_EXCLUDES if env("FC_DEFAULT_EXCLUDES", "true") == "true" else []
     excludes = excludes + [p.strip() for p in env("FC_EXCLUDE", "").splitlines() if p.strip()]
     ignored = [a.strip() for a in env("FC_IGNORE_AUTHORS", "").splitlines() if a.strip()]
+    ignored += [env("FC_SELF_EMAIL")] if env("FC_SELF_EMAIL") else []  # the action's own commits
     extensions = env("FC_EXTENSIONS", "").split() or [".swift"]
     stats = collect(excludes, env("FC_SINCE", ""), env("FC_INCLUDE_MERGES", "false") == "true",
                     ignored, extensions)
     label = "Swift" if extensions == [".swift"] else "Code"
-    table = render(stats, int(env("FC_MAX_ROWS", "20")), label)
+    max_rows = int(env("FC_MAX_ROWS", "20"))
+    token, repo = env("FC_TOKEN", ""), env("GITHUB_REPOSITORY", "")
+    logins = {email: login_for(email, token, repo) for email, _ in ranked(stats)[:max_rows]}
+    table = render(stats, max_rows, label, logins)
     print(table)
 
     readme = env("FC_README", "")

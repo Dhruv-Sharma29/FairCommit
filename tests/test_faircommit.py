@@ -135,10 +135,31 @@ class FairCommitTest(unittest.TestCase):
         carol = next(s for s in stats.values() if s["name"] == "Carol")
         self.assertEqual(carol["added"], 1 + 1)  # rename's +1 Swift, plus README.md's 1 line
 
-    def test_render_order_and_rows(self):
-        table = fc.render(fc.collect(fc.DEFAULT_EXCLUDES), max_rows=2)
-        rows = table.splitlines()[2:]
-        self.assertEqual(rows, ["| Alice | 2 | 12 | 1 | 1 |", "| Bob | 3 | 5 | 0 | 1 |"])
+    def test_render_order_rows_and_footer(self):
+        # Swift added: Alice 12, Bob 5, Carol 1, total 18.
+        lines = fc.render(fc.collect(fc.DEFAULT_EXCLUDES), max_rows=2).splitlines()
+        self.assertEqual(lines[0], "| Contributor | Swift written | Share | Commits | Files |")
+        self.assertEqual(lines[2:4], ["| **Alice** | +12 / −1 | `███████▁▁▁` 67% | 2 | 1 |",
+                                      "| **Bob** | +5 / −0 | `███▁▁▁▁▁▁▁` 28% | 3 | 1 |"])
+        self.assertIn("3 contributors (1 more not shown) · 18 Swift lines added", lines[-1])
+
+    def test_render_with_avatars(self):
+        stats = fc.collect(fc.DEFAULT_EXCLUDES)
+        lines = fc.render(stats, max_rows=2, logins={"alice@old.com": "alice-gh"}).splitlines()
+        self.assertEqual(lines[1], "|:-:|:--|--:|:--|--:|--:|")
+        self.assertTrue(lines[2].startswith(
+            '| <a href="https://github.com/alice-gh"><img src="https://github.com/alice-gh.png?size=64" '
+            'width="32" height="32" alt=""></a> '
+            "| [**Alice**](https://github.com/alice-gh) |"))
+        self.assertTrue(lines[3].startswith("|  | **Bob** |"))  # no login: empty avatar cell
+
+    def test_login_for_noreply_without_network(self):
+        self.assertEqual(fc.login_for("12345+octo-cat@users.noreply.github.com"), "octo-cat")
+        self.assertEqual(fc.login_for("octo@users.noreply.github.com"), "octo")
+        self.assertIsNone(fc.login_for("alice@old.com"))  # no token: no API call, no avatar
+
+    def test_names_are_escaped(self):
+        self.assertEqual(fc.md_escape("A|B <img> *x*"), "A\\|B &lt;img&gt; \\*x\\*")
 
     def test_replace_between(self):
         text = "a\n<!-- s -->\nold\n<!-- e -->\nb\n"
@@ -159,10 +180,17 @@ class FairCommitTest(unittest.TestCase):
         p, out = self.run_script(self.repo.path, FC_README="STATS.md")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(out, "changed=true\n")
-        self.assertIn("| Alice | 2 | 12 | 1 | 1 |", readme.read_text())
+        self.assertIn("| **Alice** | +12 / −1 |", readme.read_text())
         # Second run: same numbers, so no change and no bot commit (prevents a workflow loop).
         p, out = self.run_script(self.repo.path, FC_README="STATS.md")
         self.assertEqual(out, "changed=false\n")
+
+    def test_own_commits_not_counted(self):
+        # The action passes its committer email as FC_SELF_EMAIL; that author must vanish.
+        p, _ = self.run_script(self.repo.path, FC_SELF_EMAIL="bob@x.com")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("**Bob**", p.stdout)
+        self.assertIn("**Alice**", p.stdout)
 
     def test_missing_markers_fail(self):
         (self.repo.path / "PLAIN.md").write_text("# nothing\n")

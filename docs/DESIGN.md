@@ -61,6 +61,12 @@ Flow:
 
 Inputs reach the script through `env:` only, never interpolated into the shell, so a hostile input value can't inject commands.
 
+### Table design
+
+GitHub strips CSS from READMEs, so the layout uses only what survives sanitizing: an `<a><img></a>` avatar (32 px, from `github.com/<login>.png`), bold names linked to profiles, `+added / −removed` with thousands separators, and a 10-cell share bar in a code span so it stays monospaced. The bar is `█` on a `▁` track; `░` looked speckled in both themes when compared in GitHub's own renderer. The avatar `<img>` is wrapped in a profile link because GitHub otherwise links a bare image to the image file. The footer has totals but **no timestamp**, so the table changes only when the numbers do.
+
+Logins come from `noreply` emails without any network call, otherwise from `GET /repos/{repo}/commits?author=<email>` with the workflow token, for displayed rows only. Any API failure means no avatar, never a failed run. Names are HTML- and Markdown-escaped, because anyone can set their git author name in a PR.
+
 ## 5. Failure modes
 
 | Failure | Handling |

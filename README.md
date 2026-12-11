@@ -54,13 +54,12 @@ The table is regenerated on each run and committed only if the numbers changed, 
 
 ### Example output
 
-| Contributor | Commits | Swift + | Swift − | Files touched |
-|---|---:|---:|---:|---:|
-| Alice | 2 | 12 | 1 | 1 |
-| Bob | 3 | 5 | 0 | 1 |
-| Carol | 3 | 1 | 0 | 3 |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
+  <img alt="FairCommit table: avatar, contributor, Swift lines written, share bar, commits and files for three contributors" src="docs/preview-light.png" width="680">
+</picture>
 
-*(From the test fixture. Bob also added 1,000 lines of Pods and 50 of generated Swift; Alice added 700 lines of pbxproj and storyboard. None of it counts.)*
+Each row links to the person's GitHub profile and shows their avatar. The bar is their share of all Swift lines added. *(From the test fixture, with GitHub's demo account standing in for Alice. Bob also added 1,000 lines of Pods and 50 of generated Swift; Alice added 700 lines of pbxproj and storyboard. None of it counts.)*
 
 ## Inputs
 
@@ -75,8 +74,11 @@ The table is regenerated on each run and committed only if the numbers changed, 
 | `max-rows` | `20` | Rows in the table |
 | `readme` | `README.md` | File to write into |
 | `marker-start` / `marker-end` | `faircommit:start` / `faircommit:end` | Marker names |
+| `token` | `github.token` | Used to look up GitHub logins for avatars (one API call per row shown). Set `""` to skip avatars |
 | `commit` | `true` | Commit and push the change. `false` only edits the file in the workspace |
 | `commit-message` | `docs: update contributor stats [skip ci]` | Bot commit message |
+| `committer-name` | `FairCommit[bot]` | Name shown on the bot commit |
+| `committer-email` | `bot@faircommit.invalid` | Bot commit email. The default can't belong to any GitHub account, so GitHub shows the name above. Commits from it are never counted |
 
 **Output:** `changed` is `"true"` when the table changed.
 
@@ -86,6 +88,8 @@ The table is regenerated on each run and committed only if the numbers changed, 
 - **Swift + / −:** lines added and removed in `.swift` files outside excluded paths. Renames count only the lines that changed, not the whole file.
 - **Files touched:** distinct non-excluded paths the person changed (any file type).
 - **People:** grouped by email, after applying `.mailmap`. Emails are never shown in the table.
+- **Avatars:** taken from GitHub `noreply` emails directly, otherwise looked up through the commit API. Someone whose email isn't linked to a GitHub account gets a row without an avatar.
+- **Share:** each person's Swift lines added as a share of everyone's.
 - **Sorted by** Swift lines added, then commits.
 
 ## Same person, several emails

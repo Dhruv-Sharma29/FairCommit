@@ -36,12 +36,21 @@ inputs:
   marker-end:
     description: Name in the end marker, <!-- name -->.
     default: faircommit:end
+  token:
+    description: Token used to look up contributors' GitHub logins for avatars. Set "" to skip avatars and make no API calls.
+    default: ${{ github.token }}
   commit:
     description: Commit and push the updated file. Set "false" to only update it in the workspace.
     default: "true"
   commit-message:
     description: Message for the bot commit.
     default: "docs: update contributor stats [skip ci]"
+  committer-name:
+    description: Name shown on the bot commit.
+    default: "FairCommit[bot]"
+  committer-email:
+    description: Email on the bot commit. The default is an address no GitHub account can claim, so GitHub shows committer-name instead of an account. Commits from this email are never counted.
+    default: "bot@faircommit.invalid"
 
 outputs:
   changed:
@@ -65,6 +74,8 @@ runs:
         FC_README: ${{ inputs.readme }}
         FC_MARKER_START: ${{ inputs.marker-start }}
         FC_MARKER_END: ${{ inputs.marker-end }}
+        FC_TOKEN: ${{ inputs.token }}
+        FC_SELF_EMAIL: ${{ inputs.committer-email }}
       run: python3 "$GITHUB_ACTION_PATH/scripts/faircommit.py"
 
     - if: steps.stats.outputs.changed == 'true' && inputs.commit == 'true'
@@ -72,14 +83,16 @@ runs:
       env:
         FC_README: ${{ inputs.readme }}
         FC_MESSAGE: ${{ inputs.commit-message }}
+        FC_NAME: ${{ inputs.committer-name }}
+        FC_EMAIL: ${{ inputs.committer-email }}
       run: |
         # Pull requests run on refs/pull/N/merge, which can't be pushed to.
         case "$GITHUB_REF" in
           refs/heads/*) ;;
           *) echo "::notice::FairCommit: $GITHUB_REF is not a branch, so the table was not committed."; exit 0 ;;
         esac
-        git config user.name "github-actions[bot]"
-        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git config user.name "$FC_NAME"
+        git config user.email "$FC_EMAIL"
         git add -- "$FC_README"
         git commit -m "$FC_MESSAGE"
         if ! git push origin "HEAD:$GITHUB_REF"; then
