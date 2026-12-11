@@ -151,7 +151,9 @@ class FairCommitTest(unittest.TestCase):
             '| <a href="https://github.com/alice-gh"><img src="https://github.com/alice-gh.png?size=64" '
             'width="32" height="32" alt=""></a> '
             "| [**Alice**](https://github.com/alice-gh) |"))
-        self.assertTrue(lines[3].startswith("|  | **Bob** |"))  # no login: empty avatar cell
+        # No login: GitHub's ghost avatar, unlinked, so the column has no gaps.
+        self.assertTrue(lines[3].startswith(
+            '| <img src="https://github.com/ghost.png?size=64" width="32" height="32" alt=""> | **Bob** |'))
 
     def test_login_for_noreply_without_network(self):
         self.assertEqual(fc.login_for("12345+octo-cat@users.noreply.github.com"), "octo-cat")

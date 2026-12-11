@@ -99,6 +99,7 @@ def collect(excludes, since="", include_merges=False, ignored=(), extensions=(".
 
 
 LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+GHOST = '<img src="https://github.com/ghost.png?size=64" width="32" height="32" alt="">'
 NOREPLY = re.compile(r"^(?:\d+\+)?([A-Za-z0-9-]+)@users\.noreply\.github\.com$", re.I)
 
 
@@ -148,9 +149,10 @@ def render(stats, max_rows, label="Swift", logins=None):
         name, login = md_escape(s["name"]), logins.get(email)
         who = f"[**{name}**](https://github.com/{login})" if login else f"**{name}**"
         # Our own profile link; a bare <img> gets auto-linked to the image file by GitHub.
+        # No linked account: GitHub's neutral "ghost" avatar, so the column never has gaps.
         avatar = (f'| <a href="https://github.com/{login}"><img src="https://github.com/{login}.png?size=64" '
                   'width="32" height="32" alt=""></a> '
-                  if login else "|  ") if show_avatars else ""
+                  if login else f"| {GHOST} ") if show_avatars else ""
         share = s["added"] / total if total else 0
         lines.append(f"{avatar}| {who} | +{s['added']:,} / −{s['removed']:,} | `{bar(share)}` {share:.0%} "
                      f"| {s['commits']:,} | {len(s['files']):,} |")

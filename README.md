@@ -88,7 +88,7 @@ Each row links to the person's GitHub profile and shows their avatar. The bar is
 - **Swift + / −:** lines added and removed in `.swift` files outside excluded paths. Renames count only the lines that changed, not the whole file.
 - **Files touched:** distinct non-excluded paths the person changed (any file type).
 - **People:** grouped by email, after applying `.mailmap`. Emails are never shown in the table.
-- **Avatars:** taken from GitHub `noreply` emails directly, otherwise looked up through the commit API. Someone whose email isn't linked to a GitHub account gets a row without an avatar.
+- **Avatars:** taken from GitHub `noreply` emails directly, otherwise looked up through the commit API. Someone whose email isn't linked to a GitHub account gets GitHub's grey placeholder avatar and no profile link.
 - **Share:** each person's Swift lines added as a share of everyone's.
 - **Sorted by** Swift lines added, then commits.
 
