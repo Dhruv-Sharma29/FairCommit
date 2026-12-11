@@ -1,0 +1,80 @@
+name: FairCommit
+description: Contributor stats for iOS repos. Counts Swift lines and ignores Xcode project files, storyboards, Pods and generated code.
+author: Dhruv Sharma
+branding:
+  icon: users
+  color: orange
+
+inputs:
+  exclude:
+    description: Extra git glob patterns to ignore, one per line (e.g. "**/Mocks/**").
+    default: ""
+  default-excludes:
+    description: Apply the built-in iOS exclude list. Set "false" to use only your own patterns.
+    default: "true"
+  extensions:
+    description: File extensions whose lines count, space-separated (e.g. ".swift .m .h"). Columns read "Code" instead of "Swift" when changed.
+    default: ".swift"
+  since:
+    description: Only count commits after this date (e.g. "2026-01-01"). Empty means all history.
+    default: ""
+  include-merges:
+    description: Count merge commits.
+    default: "false"
+  ignore-authors:
+    description: Names or emails to skip, one per line. Accounts ending in [bot] are always skipped.
+    default: ""
+  max-rows:
+    description: Maximum rows in the table.
+    default: "20"
+  readme:
+    description: File to write the table into.
+    default: README.md
+  marker-start:
+    description: Name in the start marker, <!-- name -->.
+    default: faircommit:start
+  marker-end:
+    description: Name in the end marker, <!-- name -->.
+    default: faircommit:end
+  commit:
+    description: Commit and push the updated file. Set "false" to only update it in the workspace.
+    default: "true"
+  commit-message:
+    description: Message for the bot commit.
+    default: "docs: update contributor stats [skip ci]"
+
+outputs:
+  changed:
+    description: '"true" if the table changed.'
+    value: ${{ steps.stats.outputs.changed }}
+
+runs:
+  using: composite
+  steps:
+    - id: stats
+      shell: bash
+      # Inputs go through env, never interpolated into the script, so they can't inject shell.
+      env:
+        FC_EXCLUDE: ${{ inputs.exclude }}
+        FC_DEFAULT_EXCLUDES: ${{ inputs.default-excludes }}
+        FC_EXTENSIONS: ${{ inputs.extensions }}
+        FC_SINCE: ${{ inputs.since }}
+        FC_INCLUDE_MERGES: ${{ inputs.include-merges }}
+        FC_IGNORE_AUTHORS: ${{ inputs.ignore-authors }}
+        FC_MAX_ROWS: ${{ inputs.max-rows }}
+        FC_README: ${{ inputs.readme }}
+        FC_MARKER_START: ${{ inputs.marker-start }}
+        FC_MARKER_END: ${{ inputs.marker-end }}
+      run: python3 "$GITHUB_ACTION_PATH/scripts/faircommit.py"
+
+    - if: steps.stats.outputs.changed == 'true' && inputs.commit == 'true'
+      shell: bash
+      env:
+        FC_README: ${{ inputs.readme }}
+        FC_MESSAGE: ${{ inputs.commit-message }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git add -- "$FC_README"
+        git commit -m "$FC_MESSAGE"
+        git push origin "HEAD:$GITHUB_REF"

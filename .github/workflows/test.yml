@@ -1,0 +1,33 @@
+name: Test
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Unit tests (fixture repo)
+        run: python3 -m unittest discover tests -v
+
+      # Runs the action itself on this repo, without committing, to check action.yml wiring.
+      - name: Prepare smoke-test file
+        run: printf '# Smoke\n<!-- faircommit:start -->\n<!-- faircommit:end -->\n' > smoke.md
+
+      - name: Action smoke test
+        id: fc
+        uses: ./
+        with:
+          readme: smoke.md
+          commit: "false"
+
+      - name: Check the table was written
+        run: |
+          test "${{ steps.fc.outputs.changed }}" = "true"
+          grep -q "| Contributor | Commits | Swift + |" smoke.md
+          cat smoke.md

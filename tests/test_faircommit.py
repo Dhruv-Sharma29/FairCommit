@@ -1,0 +1,182 @@
+"""Builds a throwaway iOS-shaped repo with known history and checks FairCommit's exact numbers.
+
+Run: python3 -m unittest discover tests
+"""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "scripts" / "faircommit.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import faircommit as fc  # noqa: E402
+
+ALICE = ("Alice", "alice@old.com")
+ALICE_NEW = ("Alice A.", "alice@new.com")  # same person, second email; merged by .mailmap
+BOB = ("Bob", "bob@x.com")
+CAROL = ("Carol", "carol@x.com")
+DAVE = ("Dave", "dave@x.com")
+BOT = ("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com")
+
+
+def lines(n, word="x"):
+    return "".join(f"{word}{i}\n" for i in range(n))
+
+
+class Fixture:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.day = 0
+        self.run("git", "init", "-q", "-b", "main")
+        self.run("git", "config", "user.name", "Setup")
+        self.run("git", "config", "user.email", "setup@x.com")
+
+    def run(self, *cmd, env=None):
+        return subprocess.run(cmd, cwd=self.path, check=True, capture_output=True, text=True,
+                              env={**os.environ, **(env or {})}).stdout
+
+    def author_env(self, who):
+        self.day += 1
+        date = f"2025-01-{self.day:02d}T12:00:00"
+        return {"GIT_AUTHOR_NAME": who[0], "GIT_AUTHOR_EMAIL": who[1],
+                "GIT_COMMITTER_NAME": who[0], "GIT_COMMITTER_EMAIL": who[1],
+                "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date}
+
+    def commit(self, who, files=None, msg="change"):
+        for rel, content in (files or {}).items():
+            p = self.path / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(content) if isinstance(content, bytes) else p.write_text(content)
+        self.run("git", "add", "-A")
+        self.run("git", "commit", "-q", "-m", msg, env=self.author_env(who))
+
+
+def build(path):
+    """Expected (default settings): Alice 2 commits +12 -1, 1 file; Bob 3 commits +5, 1 file;
+    Carol 2 commits +1, 2 files. Bot and the merge commit are not counted."""
+    r = Fixture(path)
+    # 1. Alice: real Swift plus Xcode noise that must not count.
+    r.commit(ALICE, {"App/Main.swift": lines(10),
+                     "App.xcodeproj/project.pbxproj": lines(500),
+                     "App/Base.lproj/Main.storyboard": lines(200)})
+    # 2. Bob: vendored Pods Swift (excluded) plus 5 real lines.
+    r.commit(BOB, {"Pods/Lib/Lib.swift": lines(1000), "App/Feature.swift": lines(5, "f")})
+    # 3. Alice under her second email: +2 -1 in Main.swift.
+    r.commit(ALICE_NEW, {"App/Main.swift": lines(9) + "new1\nnew2\n"})
+    # 4. Bot: must vanish entirely.
+    r.commit(BOT, {"Package.resolved": lines(30), "App/Bump.swift": lines(3, "b")})
+    # 5. Bob: touches only the Xcode project. Counts as a commit, no lines.
+    r.commit(BOB, {"App.xcodeproj/project.pbxproj": lines(510)})
+    # 6. Carol: rename with one added line. Only the +1 should count.
+    (r.path / "App/Feature.swift").rename(r.path / "App/Feat.swift")
+    r.commit(CAROL, {"App/Feat.swift": lines(5, "f") + "extra\n"})
+    # 7. Carol: a binary file. Touched, no lines.
+    r.commit(CAROL, {"assets/logo.png": b"\x89PNG\x00\x01\x02"})
+    # 8. Bob: generated Swift (excluded).
+    r.commit(BOB, {"App/Generated/Strings.swift": lines(50)})
+    # 9. Dave: a merge commit only.
+    r.run("git", "checkout", "-q", "-b", "side")
+    r.commit(CAROL, {"README.md": "side\n"})
+    r.run("git", "checkout", "-q", "main")
+    r.run("git", "merge", "-q", "--no-ff", "-m", "merge", "side", env=r.author_env(DAVE))
+    # .mailmap left uncommitted: git reads it from the working tree, and it keeps the file out of the counts.
+    (r.path / ".mailmap").write_text("Alice <alice@old.com> <alice@new.com>\n")
+    return r
+
+
+class FairCommitTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.repo = build(cls.tmp.name)
+        cls.cwd = os.getcwd()
+        os.chdir(cls.repo.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        os.chdir(cls.cwd)
+        cls.tmp.cleanup()
+
+    def summary(self, **kw):
+        stats = fc.collect(fc.DEFAULT_EXCLUDES, **kw)
+        return {s["name"]: (s["commits"], s["added"], s["removed"], len(s["files"])) for s in stats.values()}
+
+    def test_default_counts(self):
+        self.assertEqual(self.summary(), {
+            # Carol's side-branch README commit is reachable from main, so it counts: 3 commits.
+            "Alice": (2, 12, 1, 1),
+            "Bob": (3, 5, 0, 1),
+            "Carol": (3, 1, 0, 3),
+        })
+
+    def test_merges_counted_when_asked(self):
+        self.assertEqual(self.summary(include_merges=True)["Dave"], (1, 0, 0, 0))
+
+    def test_since(self):
+        # Commits 1-4 are dated Jan 1-4.
+        self.assertEqual(self.summary(since="2025-01-05"), {
+            "Bob": (2, 0, 0, 0),
+            "Carol": (3, 1, 0, 3),
+        })
+
+    def test_ignore_authors(self):
+        self.assertNotIn("Bob", self.summary(ignored=["BOB@x.com"]))
+
+    def test_without_default_excludes_noise_returns(self):
+        stats = fc.collect([])
+        bob = next(s for s in stats.values() if s["name"] == "Bob")
+        self.assertEqual(bob["added"], 5 + 1000 + 50)  # Pods + Generated Swift now count
+
+    def test_extensions(self):
+        stats = fc.collect(fc.DEFAULT_EXCLUDES, extensions=[".swift", ".md"])
+        carol = next(s for s in stats.values() if s["name"] == "Carol")
+        self.assertEqual(carol["added"], 1 + 1)  # rename's +1 Swift, plus README.md's 1 line
+
+    def test_render_order_and_rows(self):
+        table = fc.render(fc.collect(fc.DEFAULT_EXCLUDES), max_rows=2)
+        rows = table.splitlines()[2:]
+        self.assertEqual(rows, ["| Alice | 2 | 12 | 1 | 1 |", "| Bob | 3 | 5 | 0 | 1 |"])
+
+    def test_replace_between(self):
+        text = "a\n<!-- s -->\nold\n<!-- e -->\nb\n"
+        self.assertEqual(fc.replace_between(text, "s", "e", "T"), "a\n<!-- s -->\nT\n<!-- e -->\nb\n")
+        with self.assertRaises(ValueError):
+            fc.replace_between("no markers", "s", "e", "T")
+
+    def run_script(self, cwd, **env):
+        out = Path(cwd) / "gh_output"
+        out.write_text("")
+        full = {**os.environ, "GITHUB_OUTPUT": str(out), **env}
+        p = subprocess.run([sys.executable, str(SCRIPT)], cwd=cwd, env=full, capture_output=True, text=True)
+        return p, out.read_text()
+
+    def test_end_to_end_readme_and_no_op_rerun(self):
+        readme = self.repo.path / "STATS.md"
+        readme.write_text("# Team\n<!-- faircommit:start -->\n<!-- faircommit:end -->\n")
+        p, out = self.run_script(self.repo.path, FC_README="STATS.md")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(out, "changed=true\n")
+        self.assertIn("| Alice | 2 | 12 | 1 | 1 |", readme.read_text())
+        # Second run: same numbers, so no change and no bot commit (prevents a workflow loop).
+        p, out = self.run_script(self.repo.path, FC_README="STATS.md")
+        self.assertEqual(out, "changed=false\n")
+
+    def test_missing_markers_fail(self):
+        (self.repo.path / "PLAIN.md").write_text("# nothing\n")
+        p, _ = self.run_script(self.repo.path, FC_README="PLAIN.md")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("needs <!-- faircommit:start -->", p.stderr)
+
+    def test_shallow_clone_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{self.repo.path}", d], check=True)
+            p, _ = self.run_script(d)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("fetch-depth: 0", p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,102 +6,107 @@ Contributor tables built from raw `git log` line counts mislead in iOS repos. Wh
 
 **Who it's for:** small iOS teams and course project groups on GitHub who want a fair, automatic "who wrote what" table.
 
-**Success looks like:** on a real team repo, FairCommit's per-person Swift line totals match a hand count from `git log --numstat` (after applying the same filters) exactly, and the ranking differs visibly from the unfiltered count.
+**Success looks like:** per-person line totals that match an independent hand count exactly, and a ranking that differs from the unfiltered count on real multi-author repos.
 
 ## 2. Alternatives and why this is different
 
-- Existing contributor-table Actions on the Marketplace: count commits or all lines, with no notion of generated files. *(Survey a few before v1 and list them here with links.)*
-- GitHub's Insights → Contributors graph: counts all additions/deletions on the default branch, can't be filtered, can't go in the README.
-- Running `git shortlog -sn` by hand: commits only, no line counts, not automated.
+- Existing contributor-table Actions on the Marketplace count commits or all lines, with no notion of generated files. *(Survey a few and link them here before promoting v1.)*
+- GitHub's Insights → Contributors graph counts all additions and deletions on the default branch. It can't be filtered and can't go in the README.
+- `git shortlog -sn` by hand: commits only, no line counts, not automated.
 
-FairCommit's only claim to novelty is **iOS-aware filtering**. If that filtering doesn't change the ranking on real repos, the project has no reason to exist. Check that first (milestone 0).
+FairCommit's only claim to novelty is **iOS-aware filtering**.
 
-## 3. Counting rules
+## 3. Counting rules (as built)
 
-Source of truth: `git log --numstat --use-mailmap -z` on the checked-out branch.
+Two `git log` passes over `HEAD`, both with `--use-mailmap`, `--no-merges` (unless `include-merges`) and `--since`:
+
+1. **Commits:** `--format=%aN%x1f%aE` over all files. A commit that only touches the Xcode project still counts as a commit.
+2. **Lines:** `-M --numstat -z` limited by pathspec `. :(glob,exclude)<pattern>...`. Git applies the exclude globs itself, so pattern semantics are git's (`**/` matches zero or more directories, `*` doesn't cross `/`). No custom glob code.
 
 | Metric | Rule |
 |---|---|
-| Commits | Non-merge commits per author (merges only if `include-merges: true`) |
-| Swift + / Swift − | Sum of numstat added/removed for `*.swift` files not matching any exclude pattern |
-| Files touched | Distinct non-excluded paths the author changed (any file type) |
+| Commits | Commits per person from pass 1 |
+| Swift + / − | numstat added/removed for non-excluded paths ending in one of `extensions` (default `.swift`) |
+| Files touched | Distinct non-excluded paths from pass 2, any type |
 
-Edge cases to handle:
+Decisions:
 
-- **Binary files:** numstat prints `-` for added/removed. Count them as touched, 0 lines.
-- **Renames:** with rename detection, numstat prints `old => new` path forms. Use `-z` so paths come out unambiguous, or pass `--no-renames` and accept that a rename counts as delete + add. Pick one and document it.
-- **Generated Swift:** default excludes should cover common SwiftGen/R.swift output paths (`**/Generated/**`, `*.generated.swift`, `R.generated.swift`). Users add their own via `exclude`.
-- **Bots:** skip authors matching `ignore-authors` (default `*[bot]`).
-- **Identity:** `.mailmap` merges one person's multiple emails. Group by mailmapped email, display the mailmapped name.
-- **Co-authors:** `Co-authored-by:` trailers are ignored in v1 (see open questions).
+- **Sort:** by lines added, then commits, then name. Added rather than added + removed, so a big deletion doesn't outrank writing code.
+- **Renames:** detected (`-M`). The new path is credited with only the lines that changed. `--no-renames` would count a moved file in full, which is the kind of inflation this tool exists to remove.
+- **Binary files:** numstat prints `-`; counted as touched, 0 lines.
+- **Identity:** grouped by mailmapped email (lowercased). The name shown is the most recent one used with that email. Emails never appear in the table.
+- **Bots:** any name ending in `[bot]`, or an email containing `[bot]@`, is always skipped. That's a suffix check, not an fnmatch glob, because in fnmatch `*[bot]` is a character class matching any name ending in b, o or t.
+- **`since`:** a bare `YYYY-MM-DD` becomes `YYYY-MM-DD 00:00:00`. Git otherwise fills in the *current* time of day, so the same input would give different results depending on when the job ran. The fixture test caught this.
+- **Extensions:** added after the hand check showed a real repo with 9.6k lines of JS that a Swift-only count drops. It also covers Objective-C (`.swift .m .h`).
+- **Co-authors:** `Co-authored-by:` trailers are not credited (open question).
 
-### Default excludes
-
-```
-**/*.xcodeproj/**
-**/*.xcworkspace/**
-**/*.storyboard
-**/*.xib
-**/*.xcassets/**
-Pods/**
-Carthage/**
-**/Package.resolved
-Podfile.lock
-**/Generated/**
-**/*.generated.swift
-```
+Default excludes are in `DEFAULT_EXCLUDES` in [scripts/faircommit.py](../scripts/faircommit.py). The extension filter already drops pbxproj and storyboards from the line counts, so the excludes matter most for **vendored and generated Swift** (Pods, Carthage, `.build`, SourcePackages, SwiftGen/R.swift output) and for the files-touched column.
 
 ## 4. Architecture
 
-Composite action, no build step, runs on `ubuntu-latest`.
-
 ```
-action.yml              inputs, then one step that runs the script
-scripts/faircommit.py   reads git log, filters, aggregates, rewrites README
-tests/                  fixture repo built by a script + expected table
-.github/workflows/      CI: run tests, and dogfood the action on this repo
+action.yml                 composite action: run script, then commit + push if changed
+scripts/faircommit.py      Python 3.9+, stdlib only (git, parse, render, README rewrite)
+tests/test_faircommit.py   unittest; builds a fixture repo with known history
+.github/workflows/test.yml CI: unit tests + run the action on this repo with commit: false
 ```
-
-Script language: **Python 3, stdlib only** (preinstalled on Ubuntu runners; `fnmatch`/`pathlib` handle globs, `subprocess` runs git). Bash + awk would work but glob matching and table formatting get ugly fast.
 
 Flow:
 
-1. Validate `fetch-depth`: if `git rev-parse --is-shallow-repository` is `true`, fail with a clear message.
-2. Run `git log`, parse, filter, aggregate.
-3. Render a Markdown table, sorted by Swift lines changed (decide: added only, or added + removed?).
-4. Replace the text between the README markers. If the markers are missing, fail with a message.
-5. If the README is unchanged, exit without committing. Otherwise commit as `github-actions[bot]` and push.
+1. Fail if `git rev-parse --is-shallow-repository` is `true`.
+2. Two log passes, aggregate, render a Markdown table.
+3. Replace the text between `<!-- start -->` and `<!-- end -->`. Missing markers fail the run.
+4. Write `changed=true|false` to `$GITHUB_OUTPUT`.
+5. If changed and `commit: true`: commit as `github-actions[bot]`, push to `HEAD:$GITHUB_REF`.
+
+Inputs reach the script through `env:` only, never interpolated into the shell, so a hostile input value can't inject commands.
 
 ## 5. Failure modes
 
-| Failure | Symptom | Handling |
-|---|---|---|
-| Shallow clone | Totals far too low | Detect and fail (step 1) |
-| Branch protection | Push rejected | Document: use a PR-based flow or an allowed bot; offer an output-only mode (`commit: false`) |
-| Infinite loop | Bot commit triggers the workflow again | Bot commit doesn't change the table on the rerun, so no second commit. Also add `[skip ci]` to the message |
-| Squash merges | Commit counts low | Document; line counts are still correct |
-| Missing markers | Nothing written | Fail loudly |
-| Huge history | Slow parse | Measure on a large repo before optimizing |
+| Failure | Handling |
+|---|---|
+| Shallow clone | Detected; run fails with "set fetch-depth: 0" |
+| Branch protection | Push rejected. Documented: `commit: false` + a PR action, or allow the bot |
+| Workflow loop | The rerun after the bot commit produces the same table, so `changed=false` and nothing is committed. `[skip ci]` in the message as well. Tested |
+| Squash merges | Commit counts low; lines correct. Documented |
+| Missing markers | Run fails with the expected marker text. Tested |
+| Concurrent push | Bot push rejected; next run catches up. Documented |
+| `pull_request` events | Checkout is a detached merge ref, so the push fails. Use `commit: false` there |
+| Huge history | 3,923 commits took 15 s locally (see 6.3). Two log passes, linear in history size |
 
-## 6. Validation plan
+## 6. Validation (done)
 
-1. **Fixture test:** a script builds a throwaway repo with known commits (Swift edits, a pbxproj edit, a storyboard edit, a bot commit, two emails + `.mailmap`). Assert the exact table.
-2. **Hand check on a real repo:** run on KeepKram, then compute two authors' totals by hand with `git log --numstat --author=...` and the same filters. Numbers must match exactly.
-3. **Before/after:** record the ranking with and without filtering on 2–3 real iOS repos. This is the evidence that the project is useful.
+1. **Fixture test** ([tests/test_faircommit.py](../tests/test_faircommit.py)), 11 tests: Xcode noise, Pods Swift, generated Swift, a bot, a commit that only touches pbxproj, a rename with +1 line, a binary file, a merge, two emails merged by `.mailmap`, `since`, `ignore-authors`, `extensions`, README rewrite, the no-op rerun, missing markers, and a shallow clone. All pass.
+2. **Hand check on a real repo** (41-commit SwiftUI app): FairCommit gave 41 commits, +12,443 / −5,834 Swift. An independent count (`git log --numstat` + grep + awk) gave exactly the same. With `extensions: .swift .js`, both gave +22,024 / −15,415. The raw all-files count was +24,236 / −15,721.
+3. **Multi-author ranking evidence** on the public `duckduckgo/iOS` repo (cloned 2026-12-11, 3,923 non-merge commits, 130 people, no `.mailmap`). "Raw" means every file's lines count, as generic tools do:
+
+   | | Raw | FairCommit |
+   |---|---|---|
+   | Lines added, all people | 1,404,293 | 333,164 Swift (24%) |
+   | Raw top 10 still in FairCommit's top 10 | | 7 of 10 |
+   | Raw top 10 who move 3+ places | | 7 of 10 |
+   | Biggest drop | raw #10 (41,902 lines) | #55 (20 Swift lines) |
+
+   What inflated the raw counts, by file type for three of the movers:
+   - raw #2: 142,806 lines of `.pdf` (vector icons that git diffs as text), 15,263 `.json`, 13,120 `.swift`
+   - raw #7: 42,458 `.json`, 11,130 `.strings`, 7,870 `.swift`
+   - raw #10: 37,972 `.json`, 3,439 `.yaml`, 20 `.swift`
+
+   **What this changes:** in a real large repo the main inflators were asset PDFs, JSON data and `.strings` localization, not `pbxproj` (about 1k lines per person). Counting by extension removes all of them, so the default behaviour was right but the README's story needed updating. **Caveat:** some of that JSON or YAML may be real hand-written work (CI config, tracker data). FairCommit measures Swift written, not total contribution. The full run took 15 s.
 
 ## 7. Milestones
 
-0. **Evidence:** run raw vs filtered numstat by hand on 2–3 iOS repos. Does the ranking change? If not, stop or rethink.
-1. Script works locally: `python3 scripts/faircommit.py` prints the table.
-2. Fixture test passes.
-3. README marker rewrite + no-op when unchanged.
-4. `action.yml` + dogfood workflow on this repo.
-5. Hand check against KeepKram.
-6. Tag `v1`, publish to Marketplace.
+- [x] 1. Script works locally
+- [x] 2. Fixture test passes
+- [x] 3. README rewrite + no-op when unchanged
+- [x] 4. `action.yml` + CI smoke test
+- [x] 5. Hand check against a real repo
+- [x] 0. Multi-author ranking evidence (see 6.3)
+- [x] 6. First CI run green on GitHub, tag `v1`
+- [ ] 7. Publish to Marketplace (manual: edit the `v1` release on GitHub and tick "Publish this Action to the GitHub Marketplace")
 
 ## 8. Open questions
 
-- Sort by Swift lines added, added + removed, or net?
 - Credit `Co-authored-by:` trailers (common after squash merges)?
-- Count Objective-C (`*.m`, `*.h`) too, behind an input?
 - Should the table show percentages?
+- Is "lines added" the right sort for a team that mostly refactors?

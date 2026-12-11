@@ -2,23 +2,25 @@
 
 A GitHub Action that writes a contributor table into your README, counting the code people actually wrote in iOS repos instead of the noise Xcode generates.
 
-> **Status:** design stage. Nothing here runs yet. See [docs/DESIGN.md](docs/DESIGN.md).
-
 ## Why
 
 Generic contributor stats count every changed line. In an Xcode project that rewards the wrong things:
 
 | Noise source | Why it inflates counts |
 |---|---|
+| `.pdf` vector icons | Git diffs them as text: one person had 142,806 "lines" of icons |
+| `.json`, `.strings` | Data files and localization, often tool-generated |
 | `*.xcodeproj/project.pbxproj` | Rewritten whenever a file is added, moved or renamed |
 | `*.storyboard`, `*.xib` | XML; moving one view rewrites dozens of lines |
-| `Pods/`, `Package.resolved`, `Podfile.lock` | Vendored or lock files |
-| `*.xcassets/**/Contents.json` | Generated asset metadata |
+| `Pods/`, `Carthage/`, `.build/` | Vendored code, including vendored Swift |
+| `Package.resolved`, `Podfile.lock` | Lock files |
 | SwiftGen / R.swift output | Generated Swift |
 
-FairCommit counts **Swift lines added and removed** with that noise filtered out, plus commits and files touched.
+On the public `duckduckgo/iOS` repo (130 contributors, 3,923 commits), only 24% of raw added lines are Swift. 7 of the raw top 10 move three or more places once you count Swift. The biggest drop is raw #10, at 41,902 lines, mostly JSON and YAML, with 20 Swift lines: they land at #55. [Details](docs/DESIGN.md#6-validation-done).
 
-## Planned usage
+FairCommit measures **Swift written**. It doesn't measure all contribution: some of that JSON may be real work. If your team writes other languages, set `extensions`.
+
+## Usage
 
 ```yaml
 # .github/workflows/contributors.yml
@@ -29,7 +31,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: write   # lets the bot commit the updated README
 
 jobs:
   stats:
@@ -37,11 +39,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # required: a shallow clone gives wrong totals
-      - uses: <owner>/FairCommit@v1
-        with:
-          since: "2026-01-01"
-          max-rows: 10
+          fetch-depth: 0   # required: FairCommit fails on a shallow clone
+      - uses: Dhruv-Sharma29/FairCommit@main   # switch to @v1 once tagged
 ```
 
 Put these markers in your README where the table should go:
@@ -51,30 +50,76 @@ Put these markers in your README where the table should go:
 <!-- faircommit:end -->
 ```
 
-## Planned inputs
+The table is regenerated on each run and committed only if the numbers changed, so the bot's own commit doesn't start an endless loop.
 
-| Input | Default | Meaning |
-|---|---|---|
-| `exclude` | iOS defaults (table above) | Extra glob patterns to ignore, one per line |
-| `since` | *(all history)* | Only count commits after this date |
-| `include-merges` | `false` | Count merge commits |
-| `max-rows` | `20` | Rows in the table |
-| `ignore-authors` | `*[bot]` | Author names or emails to skip |
-| `marker-start` / `marker-end` | `faircommit:start` / `faircommit:end` | README marker names |
-| `readme` | `README.md` | File to write into |
-
-## Example output
+### Example output
 
 | Contributor | Commits | Swift + | Swift − | Files touched |
 |---|---:|---:|---:|---:|
-| *(generated)* | | | | |
+| Alice | 2 | 12 | 1 | 1 |
+| Bob | 3 | 5 | 0 | 1 |
+| Carol | 3 | 1 | 0 | 3 |
+
+*(From the test fixture. Bob also added 1,000 lines of Pods and 50 of generated Swift; Alice added 700 lines of pbxproj and storyboard. None of it counts.)*
+
+## Inputs
+
+| Input | Default | Meaning |
+|---|---|---|
+| `exclude` | | Extra [git glob patterns](https://git-scm.com/docs/gitglossary) to ignore, one per line |
+| `default-excludes` | `true` | Apply the built-in iOS exclude list ([see script](scripts/faircommit.py)) |
+| `extensions` | `.swift` | Extensions whose lines count, space-separated. E.g. `.swift .m .h` for Objective-C. Columns read "Code" when changed |
+| `since` | *(all history)* | Only count commits from this date, e.g. `2026-01-01` (midnight) |
+| `include-merges` | `false` | Count merge commits |
+| `ignore-authors` | | Names or emails to skip, one per line. `*[bot]` accounts are always skipped |
+| `max-rows` | `20` | Rows in the table |
+| `readme` | `README.md` | File to write into |
+| `marker-start` / `marker-end` | `faircommit:start` / `faircommit:end` | Marker names |
+| `commit` | `true` | Commit and push the change. `false` only edits the file in the workspace |
+| `commit-message` | `docs: update contributor stats [skip ci]` | Bot commit message |
+
+**Output:** `changed` is `"true"` when the table changed.
+
+## How it counts
+
+- **Commits:** non-merge commits per person, across all files.
+- **Swift + / −:** lines added and removed in `.swift` files outside excluded paths. Renames count only the lines that changed, not the whole file.
+- **Files touched:** distinct non-excluded paths the person changed (any file type).
+- **People:** grouped by email, after applying `.mailmap`. Emails are never shown in the table.
+- **Sorted by** Swift lines added, then commits.
+
+## Same person, several emails
+
+Add a `.mailmap` to your repo root:
+
+```
+Alice Smith <alice@company.com> <alice@personal.com>
+Alice Smith <alice@company.com> <12345+alice@users.noreply.github.com>
+```
 
 ## Known limits
 
-- Needs `fetch-depth: 0`.
-- Branch protection on the default branch can block the bot's push.
-- Squash merges collapse a PR into one commit, so commit counts run low for squash-merge teams.
-- Identity merging relies on `.mailmap`.
+- **Branch protection** on the default branch blocks the bot's push. Use `commit: false` and open a PR with another action, or allow the Actions bot to push.
+- **Squash merges** turn a PR into one commit, so commit counts run low. Line counts are unaffected. `Co-authored-by:` trailers are not credited.
+- **Lines aren't effort.** A small hard fix and a big refactor look very different here. Use the table as a rough picture, not a grade.
+- If another push lands while the job runs, the bot's push is rejected. The next run catches up.
+
+## Run locally
+
+```bash
+cd path/to/your/ios/repo
+python3 path/to/FairCommit/scripts/faircommit.py
+```
+
+Prints the table. Set `FC_README=README.md` to also write it. Needs Python 3.9+, no packages.
+
+## Development
+
+```bash
+python3 -m unittest discover tests -v
+```
+
+The tests build a throwaway repo with known history (Xcode noise, Pods, generated Swift, a bot, a rename, a binary file, a merge, two emails for one person) and check exact numbers. See [docs/DESIGN.md](docs/DESIGN.md) for the design and how it was validated.
 
 ## License
 
