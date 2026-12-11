@@ -2,8 +2,8 @@ name: FairCommit
 description: Contributor stats for iOS repos. Counts Swift lines and ignores Xcode project files, storyboards, Pods and generated code.
 author: Dhruv Sharma
 branding:
-  icon: pie-chart
-  color: orange
+  icon: award
+  color: black
 
 inputs:
   exclude:
