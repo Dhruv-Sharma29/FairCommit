@@ -99,7 +99,8 @@ Alice Smith <alice@company.com> <12345+alice@users.noreply.github.com>
 
 ## Known limits
 
-- **Branch protection** on the default branch blocks the bot's push. Use `commit: false` and open a PR with another action, or allow the Actions bot to push.
+- **Branch protection** that requires pull requests blocks the bot's push, and the run fails with a hint. Use `commit: false` and save the change through a PR (for example with another action), or let the Actions bot bypass the rule.
+- **Pull requests:** on `pull_request` runs the table is computed (including the PR's commits) but never committed, because a PR's merge ref can't be pushed to. The run passes with a notice.
 - **Squash merges** turn a PR into one commit, so commit counts run low. Line counts are unaffected. `Co-authored-by:` trailers are not credited.
 - **Lines aren't effort.** A small hard fix and a big refactor look very different here. Use the table as a rough picture, not a grade.
 - If another push lands while the job runs, the bot's push is rejected. The next run catches up.

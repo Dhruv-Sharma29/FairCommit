@@ -66,12 +66,12 @@ Inputs reach the script through `env:` only, never interpolated into the shell, 
 | Failure | Handling |
 |---|---|
 | Shallow clone | Detected; run fails with "set fetch-depth: 0" |
-| Branch protection | Push rejected. Documented: `commit: false` + a PR action, or allow the bot |
+| Branch protection | Push rejected by GitHub ("Changes must be made through a pull request"); run fails with a FairCommit hint to use `commit: false`. Tested |
 | Workflow loop | The rerun after the bot commit produces the same table, so `changed=false` and nothing is committed. `[skip ci]` in the message as well. Tested |
 | Squash merges | Commit counts low; lines correct. Documented |
 | Missing markers | Run fails with the expected marker text. Tested |
 | Concurrent push | Bot push rejected; next run catches up. Documented |
-| `pull_request` events | Checkout is a detached merge ref, so the push fails. Use `commit: false` there |
+| `pull_request` events | The first `v1` tried to push to `refs/pull/N/merge` and failed ("deny updating a hidden ref"). Fixed: the commit step only runs on `refs/heads/*`, otherwise it skips with a notice. Tested |
 | Huge history | 3,923 commits took 15 s locally (see 6.3). Two log passes, linear in history size |
 
 ## 6. Validation (done)
@@ -93,6 +93,13 @@ Inputs reach the script through `env:` only, never interpolated into the shell, 
    - raw #10: 37,972 `.json`, 3,439 `.yaml`, 20 `.swift`
 
    **What this changes:** in a real large repo the main inflators were asset PDFs, JSON data and `.strings` localization, not `pbxproj` (about 1k lines per person). Counting by extension removes all of them, so the default behaviour was right but the README's story needed updating. **Caveat:** some of that JSON or YAML may be real hand-written work (CI config, tracker data). FairCommit measures Swift written, not total contribution. The full run took 15 s.
+
+4. **Edge cases on GitHub** (2026-12-11, temporary branches, PR and ruleset in a private test repo, all removed afterwards):
+   - **Python 3.9:** `actions/setup-python` 3.9.25 on ubuntu-22.04. All 11 tests pass and the action writes the right table. CI now runs on 3.9 and 3.12.
+   - **`pull_request`:** with `commit: false` the table is correct and includes the PR's own commits. With the default `commit: true`, the first `v1` failed every PR run. That led to the fix above.
+   - **Branch protection:** a ruleset requiring PRs made the bot's push fail with GitHub's GH013 message. Failing is correct here; the hint was added.
+   - **The fixed commit step**, run against a local bare remote: a PR ref and a tag ref skip (exit 0), a branch pushes (exit 0), and a rejected push fails with the hint (exit 1).
+5. **End to end with `@v1`** in a private test repo: the bot committed the expected table, `[skip ci]` stopped a second run, and a manual rerun gave `changed=false` with no commit.
 
 ## 7. Milestones
 

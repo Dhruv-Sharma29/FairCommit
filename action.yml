@@ -73,8 +73,16 @@ runs:
         FC_README: ${{ inputs.readme }}
         FC_MESSAGE: ${{ inputs.commit-message }}
       run: |
+        # Pull requests run on refs/pull/N/merge, which can't be pushed to.
+        case "$GITHUB_REF" in
+          refs/heads/*) ;;
+          *) echo "::notice::FairCommit: $GITHUB_REF is not a branch, so the table was not committed."; exit 0 ;;
+        esac
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         git add -- "$FC_README"
         git commit -m "$FC_MESSAGE"
-        git push origin "HEAD:$GITHUB_REF"
+        if ! git push origin "HEAD:$GITHUB_REF"; then
+          echo "::error::FairCommit could not push to $GITHUB_REF. If the branch is protected, set commit: false and save the change through a pull request."
+          exit 1
+        fi
