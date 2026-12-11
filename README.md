@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # required: FairCommit fails on a shallow clone
-      - uses: Dhruv-Sharma29/FairCommit@main   # switch to @v1 once tagged
+      - uses: Dhruv-Sharma29/FairCommit@v1
 ```
 
 Put these markers in your README where the table should go:
