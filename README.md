@@ -1,29 +1,37 @@
+<div align="center">
+
 # FairCommit
 
-A GitHub Action that writes a contributor table into your README, counting the code people actually wrote in iOS repos instead of the noise Xcode generates.
+**Fair contributor stats for iOS repos.**<br>
+Counts the Swift people actually wrote, and skips Xcode project files, storyboards, Pods, assets and generated code.
 
-## Why
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-FairCommit-2088FF?logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/faircommit)
+[![Release](https://img.shields.io/github/v/release/Dhruv-Sharma29/FairCommit?label=release&color=orange)](https://github.com/Dhruv-Sharma29/FairCommit/releases)
+[![Test](https://github.com/Dhruv-Sharma29/FairCommit/actions/workflows/test.yml/badge.svg)](https://github.com/Dhruv-Sharma29/FairCommit/actions/workflows/test.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-Generic contributor stats count every changed line. In an Xcode project that rewards the wrong things:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
+  <img alt="FairCommit table: avatar, contributor, Swift lines written, share bar, commits and files for three contributors" src="docs/preview-light.png" width="732">
+</picture>
 
-| Noise source | Why it inflates counts |
-|---|---|
-| `.pdf` vector icons | Git diffs them as text: one person had 142,806 "lines" of icons |
-| `.json`, `.strings` | Data files and localization, often tool-generated |
-| `*.xcodeproj/project.pbxproj` | Rewritten whenever a file is added, moved or renamed |
-| `*.storyboard`, `*.xib` | XML; moving one view rewrites dozens of lines |
-| `Pods/`, `Carthage/`, `.build/` | Vendored code, including vendored Swift |
-| `Package.resolved`, `Podfile.lock` | Lock files |
-| SwiftGen / R.swift output | Generated Swift |
+[Quick start](#quick-start) · [Why it's fairer](#why-its-fairer) · [Recipes](#recipes) · [Inputs](#inputs) · [How it counts](#how-it-counts)
 
-On the public `duckduckgo/iOS` repo (130 contributors, 3,923 commits), only 24% of raw added lines are Swift. 7 of the raw top 10 move three or more places once you count Swift. The biggest drop is raw #10, at 41,902 lines, mostly JSON and YAML, with 20 Swift lines: they land at #55. [Details](docs/DESIGN.md#6-validation-done).
+</div>
 
-FairCommit measures **Swift written**. It doesn't measure all contribution: some of that JSON may be real work. If your team writes other languages, set `extensions`.
+## Features
 
-## Usage
+- **Swift only.** Counts `.swift` lines and filters out Xcode project files, storyboards, vendored and generated code. Other languages can be added.
+- **Avatars and profile links.** Each contributor gets their GitHub photo, a share bar and readable numbers.
+- **One row per person.** `.mailmap` merges multiple emails, and bots are skipped.
+- **Quiet history.** The bot commits only when the numbers change, as `FairCommit[bot]`.
+- **No setup.** A single Python script with no packages, running on the standard Ubuntu runner.
+
+## Quick start
+
+**1.** Add `.github/workflows/contributors.yml`:
 
 ```yaml
-# .github/workflows/contributors.yml
 name: Contributors
 on:
   push:
@@ -39,60 +47,154 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0   # required: FairCommit fails on a shallow clone
+          fetch-depth: 0   # required: full history
       - uses: Dhruv-Sharma29/FairCommit@v1
 ```
 
-Put these markers in your README where the table should go:
+**2.** Put these markers in your README where the table should go:
 
 ```markdown
+## Contributors
+
 <!-- faircommit:start -->
 <!-- faircommit:end -->
 ```
 
-The table is regenerated on each run and committed only if the numbers changed, so the bot's own commit doesn't start an endless loop.
+**3.** Push to `main`. The table appears when the workflow finishes, and updates on every push after that.
 
-### Example output
+## Why it's fairer
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/preview-dark.png">
-  <img alt="FairCommit table: avatar, contributor, Swift lines written, share bar, commits and files for three contributors" src="docs/preview-light.png" width="680">
-</picture>
+Generic contributor stats count every changed line, so whoever adds a file to the Xcode project, moves a storyboard view or commits icons looks like the top contributor.
 
-Each row links to the person's GitHub profile and shows their avatar. The bar is their share of all Swift lines added. *(From the test fixture, with GitHub's demo account standing in for Alice. Bob also added 1,000 lines of Pods and 50 of generated Swift; Alice added 700 lines of pbxproj and storyboard. None of it counts.)*
+Tested on the public [`duckduckgo/iOS`](https://github.com/duckduckgo/iOS) repo (130 contributors, 3,923 commits):
+
+| | Generic line count | FairCommit |
+|---|--:|--:|
+| Lines added, everyone | 1,404,293 | **333,164** Swift (24%) |
+| Raw top 10 who move 3+ places | | **7 of 10** |
+| Biggest drop | #10 with 41,902 lines | **#55** with 20 Swift lines |
+
+<details>
+<summary><b>What gets filtered out, and why</b></summary>
+
+| Noise source | Why it inflates counts |
+|---|---|
+| `.pdf` vector icons | Git diffs them as text: one person had 142,806 "lines" of icons |
+| `.json`, `.strings` | Data files and localization, often tool-generated |
+| `*.xcodeproj/project.pbxproj` | Rewritten whenever a file is added, moved or renamed |
+| `*.storyboard`, `*.xib` | XML; moving one view rewrites dozens of lines |
+| `Pods/`, `Carthage/`, `.build/` | Vendored code, including vendored Swift |
+| `Package.resolved`, `Podfile.lock` | Lock files |
+| SwiftGen / R.swift output | Generated Swift |
+
+Full method and numbers: [docs/DESIGN.md](docs/DESIGN.md#6-validation-done).
+
+</details>
+
+> [!NOTE]
+> FairCommit measures **Swift written**, not total contribution or effort. Some JSON or YAML may be real work, and a small hard fix looks smaller than a big refactor. Use the table as a rough picture, not a grade.
+
+## Recipes
+
+<details>
+<summary><b>Objective-C or mixed projects</b></summary>
+
+```yaml
+- uses: Dhruv-Sharma29/FairCommit@v1
+  with:
+    extensions: .swift .m .h   # columns read "Code" instead of "Swift"
+```
+</details>
+
+<details>
+<summary><b>Count only this semester / since a date</b></summary>
+
+```yaml
+- uses: Dhruv-Sharma29/FairCommit@v1
+  with:
+    since: "2026-01-01"   # from midnight on that date
+```
+</details>
+
+<details>
+<summary><b>Write to a separate file instead of the README</b></summary>
+
+```yaml
+- uses: Dhruv-Sharma29/FairCommit@v1
+  with:
+    readme: CONTRIBUTORS.md
+```
+The file needs the same two markers.
+</details>
+
+<details>
+<summary><b>Protected main branch</b></summary>
+
+If `main` requires pull requests, the bot can't push. Compute the table without committing, then open a PR with it using another action:
+
+```yaml
+- uses: Dhruv-Sharma29/FairCommit@v1
+  id: stats
+  with:
+    commit: "false"
+# steps.stats.outputs.changed is "true" when the README changed
+```
+</details>
+
+<details>
+<summary><b>Skip avatars (no API calls)</b></summary>
+
+```yaml
+- uses: Dhruv-Sharma29/FairCommit@v1
+  with:
+    token: ""
+```
+</details>
 
 ## Inputs
 
-| Input | Default | Meaning |
+**Counting**
+
+| Input | Default | Description |
 |---|---|---|
+| `extensions` | `.swift` | Extensions whose lines count, space-separated |
 | `exclude` | | Extra [git glob patterns](https://git-scm.com/docs/gitglossary) to ignore, one per line |
 | `default-excludes` | `true` | Apply the built-in iOS exclude list ([see script](scripts/faircommit.py)) |
-| `extensions` | `.swift` | Extensions whose lines count, space-separated. E.g. `.swift .m .h` for Objective-C. Columns read "Code" when changed |
-| `since` | *(all history)* | Only count commits from this date, e.g. `2026-01-01` (midnight) |
+| `since` | *(all history)* | Only count commits from this date, e.g. `2026-01-01` |
 | `include-merges` | `false` | Count merge commits |
 | `ignore-authors` | | Names or emails to skip, one per line. `*[bot]` accounts are always skipped |
-| `max-rows` | `20` | Rows in the table |
-| `readme` | `README.md` | File to write into |
+
+**Table**
+
+| Input | Default | Description |
+|---|---|---|
+| `readme` | `README.md` | File to write the table into |
+| `max-rows` | `20` | Maximum rows |
 | `marker-start` / `marker-end` | `faircommit:start` / `faircommit:end` | Marker names |
-| `token` | `github.token` | Used to look up GitHub logins for avatars (one API call per row shown). Set `""` to skip avatars |
+| `token` | `github.token` | Looks up GitHub logins for avatars, one API call per row. `""` skips avatars |
+
+**Committing**
+
+| Input | Default | Description |
+|---|---|---|
 | `commit` | `true` | Commit and push the change. `false` only edits the file in the workspace |
 | `commit-message` | `docs: update contributor stats [skip ci]` | Bot commit message |
 | `committer-name` | `FairCommit[bot]` | Name shown on the bot commit |
-| `committer-email` | `bot@faircommit.invalid` | Bot commit email. The default can't belong to any GitHub account, so GitHub shows the name above. Commits from it are never counted |
+| `committer-email` | `bot@faircommit.invalid` | Can't belong to any GitHub account, so GitHub shows the name above. Commits from it are never counted |
 
 **Output:** `changed` is `"true"` when the table changed.
 
 ## How it counts
 
 - **Commits:** non-merge commits per person, across all files.
-- **Swift + / −:** lines added and removed in `.swift` files outside excluded paths. Renames count only the lines that changed, not the whole file.
-- **Files touched:** distinct non-excluded paths the person changed (any file type).
-- **People:** grouped by email, after applying `.mailmap`. Emails are never shown in the table.
-- **Avatars:** taken from GitHub `noreply` emails directly, otherwise looked up through the commit API. Someone whose email isn't linked to a GitHub account gets GitHub's grey placeholder avatar and no profile link.
-- **Share:** each person's Swift lines added as a share of everyone's.
-- **Sorted by** Swift lines added, then commits.
+- **Swift + / −:** lines added and removed in `.swift` files outside excluded paths. Renames count only the lines that changed.
+- **Files:** distinct non-excluded paths the person changed (any file type).
+- **Share:** each person's Swift lines added, out of everyone's. Rows are sorted by Swift lines added, then commits.
+- **People:** grouped by email after applying `.mailmap`. Emails are never shown.
+- **Avatars:** from GitHub `noreply` emails directly, otherwise from the commit API. Anyone not linked to a GitHub account gets GitHub's grey placeholder and no profile link.
 
-## Same person, several emails
+<details>
+<summary><b>Same person, several emails</b></summary>
 
 Add a `.mailmap` to your repo root:
 
@@ -100,16 +202,18 @@ Add a `.mailmap` to your repo root:
 Alice Smith <alice@company.com> <alice@personal.com>
 Alice Smith <alice@company.com> <12345+alice@users.noreply.github.com>
 ```
+</details>
 
 ## Known limits
 
-- **Branch protection** that requires pull requests blocks the bot's push, and the run fails with a hint. Use `commit: false` and save the change through a PR (for example with another action), or let the Actions bot bypass the rule.
-- **Pull requests:** on `pull_request` runs the table is computed (including the PR's commits) but never committed, because a PR's merge ref can't be pushed to. The run passes with a notice.
-- **Squash merges** turn a PR into one commit, so commit counts run low. Line counts are unaffected. `Co-authored-by:` trailers are not credited.
-- **Lines aren't effort.** A small hard fix and a big refactor look very different here. Use the table as a rough picture, not a grade.
+- **Branch protection** that requires pull requests blocks the bot's push; the run fails with a hint. See the [recipe](#recipes).
+- **Pull requests:** the table is computed, including the PR's commits, but never committed. The run passes with a notice.
+- **Squash merges** turn a PR into one commit, so commit counts run low. Line counts are unaffected. `Co-authored-by:` trailers aren't credited.
+- **AI agents** that commit under a person's name count as that person. Git doesn't record who typed the code.
 - If another push lands while the job runs, the bot's push is rejected. The next run catches up.
 
-## Run locally
+<details>
+<summary><b>Run locally</b></summary>
 
 ```bash
 cd path/to/your/ios/repo
@@ -117,14 +221,17 @@ python3 path/to/FairCommit/scripts/faircommit.py
 ```
 
 Prints the table. Set `FC_README=README.md` to also write it. Needs Python 3.9+, no packages.
+</details>
 
-## Development
+<details>
+<summary><b>Development</b></summary>
 
 ```bash
 python3 -m unittest discover tests -v
 ```
 
-The tests build a throwaway repo with known history (Xcode noise, Pods, generated Swift, a bot, a rename, a binary file, a merge, two emails for one person) and check exact numbers. See [docs/DESIGN.md](docs/DESIGN.md) for the design and how it was validated.
+The tests build a throwaway repo with known history (Xcode noise, Pods, generated Swift, a bot, a rename, a binary file, a merge, two emails for one person) and check exact numbers. CI runs them on Python 3.9 and 3.12. See [docs/DESIGN.md](docs/DESIGN.md) for the design and how it was validated.
+</details>
 
 ## License
 
