@@ -1,6 +1,11 @@
 <div align="center">
 
-# FairCommit
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <img alt="FairCommit" src="docs/logo-light.svg" width="300">
+  </picture>
+</h1>
 
 **Fair contributor stats for iOS repos.**<br>
 Counts the Swift people actually wrote, and skips Xcode project files, storyboards, Pods, assets and generated code.
@@ -21,11 +26,48 @@ Counts the Swift people actually wrote, and skips Xcode project files, storyboar
 
 ## Features
 
-- **Swift only.** Counts `.swift` lines and filters out Xcode project files, storyboards, vendored and generated code. Other languages can be added.
-- **Avatars and profile links.** Each contributor gets their GitHub photo, a share bar and readable numbers.
-- **One row per person.** `.mailmap` merges multiple emails, and bots are skipped.
-- **Quiet history.** The bot commits only when the numbers change, as `FairCommit[bot]`.
-- **No setup.** A single Python script with no packages, running on the standard Ubuntu runner.
+<table>
+<tr>
+<td width="33%" valign="top">
+
+**Swift only**<br>
+Counts `.swift` lines and filters out Xcode project files, storyboards, vendored and generated code.
+
+</td>
+<td width="33%" valign="top">
+
+**Avatars and links**<br>
+Each contributor gets their GitHub photo, a share bar and readable numbers.
+
+</td>
+<td width="33%" valign="top">
+
+**One row per person**<br>
+`.mailmap` merges multiple emails, and bots are skipped.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**Quiet history**<br>
+The bot commits only when the numbers change, as `FairCommit[bot]`.
+
+</td>
+<td valign="top">
+
+**Safe on PRs and tags**<br>
+Pull requests and tag pushes get a notice instead of a failed push.
+
+</td>
+<td valign="top">
+
+**No setup**<br>
+One Python script with no packages, on the standard Ubuntu runner.
+
+</td>
+</tr>
+</table>
 
 ## Quick start
 
