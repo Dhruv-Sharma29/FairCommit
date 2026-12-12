@@ -81,7 +81,7 @@ def collect(excludes, since="", include_merges=False, ignored=(), extensions=(".
 
     # Pass 2: line counts, with excluded paths filtered out by git's own glob pathspec.
     pathspec = ["--", "."] + [f":(glob,exclude){p}" for p in excludes] + (MARKED_EXCLUDES if skip_marked else [])
-    out = git("log", *filters, "-M", "--numstat", "-z", "--format=%x1e%aN%x1f%aE", *pathspec)
+    out = git("log", *filters, "--full-history", "-M", "--numstat", "-z", "--format=%x1e%aN%x1f%aE", *pathspec)
     for record in out.split("\x1e")[1:]:
         header, _, body = record.partition("\0")
         name, email = header.split("\x1f")

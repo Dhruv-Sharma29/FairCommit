@@ -212,15 +212,34 @@ class FairCommitTest(unittest.TestCase):
                              "Proto/Api.swift": lines(200),        # =true: skipped
                              "Proto/Keep.swift": lines(3),         # =false overrides: counted
                              "ThirdParty/Lib.swift": lines(300)})  # vendored: skipped
-            cwd = os.getcwd()
-            os.chdir(d)
-            try:
-                marked = fc.collect([])
-                unmarked = fc.collect([], skip_marked=False)
-            finally:
-                os.chdir(cwd)
+            marked = self.collect_in(d, [])
+            unmarked = self.collect_in(d, [], skip_marked=False)
         self.assertEqual(marked["alice@old.com"]["added"], 4 + 3)
         self.assertEqual(unmarked["alice@old.com"]["added"], 4 + 100 + 200 + 3 + 300)
+
+    @staticmethod
+    def collect_in(path, *args, **kw):
+        cwd = os.getcwd()
+        os.chdir(path)
+        try:
+            return fc.collect(*args, **kw)
+        finally:
+            os.chdir(cwd)
+
+    def test_side_branch_hidden_by_history_simplification_still_counts(self):
+        # A merge whose tree equals one parent makes `git log -- <paths>` skip the other side.
+        # Seen on pallets/click: 9 commits went missing until the lines pass used --full-history.
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            r.commit(ALICE, {"App/Base.swift": lines(2)})
+            r.run("git", "checkout", "-q", "-b", "side")
+            r.commit(BOB, {"App/Same.swift": lines(6)})
+            r.run("git", "checkout", "-q", "main")
+            r.commit(CAROL, {"App/Same.swift": lines(6)})  # same change landed on main too
+            r.run("git", "merge", "-q", "--no-edit", "side", env=r.author_env(DAVE))
+            stats = self.collect_in(d, fc.DEFAULT_EXCLUDES)
+        self.assertEqual(stats["bob@x.com"]["added"], 6)
+        self.assertEqual(stats["carol@x.com"]["added"], 6)
 
     def test_shallow_clone_fails(self):
         with tempfile.TemporaryDirectory() as d:
