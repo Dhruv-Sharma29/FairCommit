@@ -1,5 +1,5 @@
 name: FairCommit
-description: Contributor stats for iOS repos. Counts Swift lines and ignores Xcode project files, storyboards, Pods and generated code.
+description: Contributor stats that count real code, not generated noise. Swift by default; presets for Android, web, Python, Go, Rust.
 author: Dhruv Sharma
 branding:
   icon: award

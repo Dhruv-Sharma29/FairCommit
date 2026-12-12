@@ -4,7 +4,9 @@
 
 Contributor tables built from raw `git log` line counts mislead in iOS repos. Whoever adds files to the Xcode project, edits a storyboard, or bumps a dependency looks like the top contributor. Teams (student project groups especially) use these numbers to judge who did what, so the distortion matters.
 
-**Who it's for:** small iOS teams and course project groups on GitHub who want a fair, automatic "who wrote what" table.
+The same happens in other ecosystems with lockfiles, build output and vendored code, which is why presets were added later (section 3).
+
+**Who it's for:** small teams and course project groups on GitHub who want a fair, automatic "who wrote what" table. iOS first; Android, web, Python, Go and Rust through presets.
 
 **Success looks like:** per-person line totals that match an independent hand count exactly, and a ranking that differs from the unfiltered count on real multi-author repos.
 
@@ -14,7 +16,7 @@ Contributor tables built from raw `git log` line counts mislead in iOS repos. Wh
 - GitHub's Insights → Contributors graph counts all additions and deletions on the default branch. It can't be filtered and can't go in the README.
 - `git shortlog -sn` by hand: commits only, no line counts, not automated.
 
-FairCommit's only claim to novelty is **iOS-aware filtering**.
+FairCommit's only claim to novelty is **ecosystem-aware filtering**, iOS first: counting by file type plus a per-ecosystem noise list, each checked against a hand count on a real repo.
 
 ## 3. Counting rules (as built)
 

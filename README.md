@@ -7,8 +7,9 @@
   </picture>
 </h1>
 
-**Fair contributor stats for iOS repos.**<br>
-Counts the Swift people actually wrote, and skips Xcode project files, storyboards, Pods, assets and generated code.
+**Fair contributor stats for your README.**<br>
+Counts the code people actually wrote and skips generated, vendored and build noise.<br>
+Swift and Xcode by default, with presets for Android, web, Python, Go and Rust.
 
 [![GitHub Marketplace](https://img.shields.io/badge/Marketplace-FairCommit-2088FF?logo=githubactions&logoColor=white)](https://github.com/marketplace/actions/faircommit)
 [![Release](https://img.shields.io/github/v/release/Dhruv-Sharma29/FairCommit?label=release&color=orange)](https://github.com/Dhruv-Sharma29/FairCommit/releases)
@@ -106,7 +107,7 @@ jobs:
 
 ## Why it's fairer
 
-Generic contributor stats count every changed line, so whoever adds a file to the Xcode project, moves a storyboard view or commits icons looks like the top contributor.
+Generic contributor stats count every changed line, so whoever commits lockfiles, data files, icons or, in an iOS repo, Xcode project changes looks like the top contributor.
 
 Tested on the public [`duckduckgo/iOS`](https://github.com/duckduckgo/iOS) repo (130 contributors, 3,923 commits):
 
@@ -115,6 +116,8 @@ Tested on the public [`duckduckgo/iOS`](https://github.com/duckduckgo/iOS) repo 
 | Lines added, everyone | 1,404,293 | **333,164** Swift (24%) |
 | Raw top 10 who move 3+ places | | **7 of 10** |
 | Biggest drop | #10 with 41,902 lines | **#55** with 20 Swift lines |
+
+Every other preset was checked the same way on a public repo (`android/sunflower`, `sindresorhus/ky`, `pallets/click`, `spf13/cobra`, `BurntSushi/ripgrep`), and FairCommit's totals matched a hand count exactly. [Results](docs/DESIGN.md#6-validation-done).
 
 <details>
 <summary><b>What gets filtered out, and why</b></summary>
@@ -135,7 +138,7 @@ Full method and numbers: [docs/DESIGN.md](docs/DESIGN.md#6-validation-done).
 </details>
 
 > [!NOTE]
-> FairCommit measures **Swift written**, not total contribution or effort. Some JSON or YAML may be real work, and a small hard fix looks smaller than a big refactor. Use the table as a rough picture, not a grade.
+> FairCommit measures **code written** (Swift by default), not total contribution or effort. Some JSON or YAML may be real work, and a small hard fix looks smaller than a big refactor. Use the table as a rough picture, not a grade.
 
 ## Recipes
 
@@ -265,9 +268,9 @@ If `main` requires pull requests, the bot can't push. Compute the table without 
 ## How it counts
 
 - **Commits:** non-merge commits per person, across all files.
-- **Swift + / −:** lines added and removed in `.swift` files (or the chosen preset's file types) outside excluded paths and files your `.gitattributes` marks as `linguist-generated` or `linguist-vendored`. Renames count only the lines that changed.
+- **Code + / −:** lines added and removed in the preset's file types (`.swift` by default) outside excluded paths and files your `.gitattributes` marks as `linguist-generated` or `linguist-vendored`. Renames count only the lines that changed.
 - **Files:** distinct non-excluded paths the person changed (any file type).
-- **Share:** each person's Swift lines added, out of everyone's. Rows are sorted by Swift lines added, then commits.
+- **Share:** each person's code lines added, out of everyone's. Rows are sorted by lines added, then commits.
 - **People:** grouped by email after applying `.mailmap`. Emails are never shown.
 - **Avatars:** from GitHub `noreply` emails directly, otherwise from the commit API. Anyone not linked to a GitHub account gets GitHub's grey placeholder and no profile link.
 
@@ -308,7 +311,7 @@ Prints the table. Set `FC_README=README.md` to also write it. Needs Python 3.9+,
 python3 -m unittest discover tests -v
 ```
 
-The tests build a throwaway repo with known history (Xcode noise, Pods, generated Swift, a bot, a rename, a binary file, a merge, two emails for one person) and check exact numbers. CI runs them on Python 3.9 and 3.12. See [docs/DESIGN.md](docs/DESIGN.md) for the design and how it was validated.
+The tests build a throwaway repo with known history (Xcode noise, Pods, generated Swift, a bot, a rename, a binary file, a merge, two emails for one person, plus a noise file for every preset pattern) and check exact numbers. CI runs them on Python 3.9 and 3.12. See [docs/DESIGN.md](docs/DESIGN.md) for the design and how it was validated.
 </details>
 
 ## License
