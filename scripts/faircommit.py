@@ -30,6 +30,12 @@ DEFAULT_EXCLUDES = [
     "**/*.generated.swift",
 ]
 
+# Files the repo itself marks as generated or vendored in .gitattributes, the same
+# markers GitHub's language bar uses. Both spellings are needed: a bare attribute is
+# "set", while "=true" is a value; "=false" matches neither, so it stays counted.
+MARKED_EXCLUDES = [f":(exclude,attr:linguist-{kind}{value})"
+                   for kind in ("generated", "vendored") for value in ("", "=true")]
+
 
 def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
@@ -53,7 +59,7 @@ def is_bot(name, email, ignored):
     return name.lower() in ignored or email.lower() in ignored
 
 
-def collect(excludes, since="", include_merges=False, ignored=(), extensions=(".swift",)):
+def collect(excludes, since="", include_merges=False, ignored=(), extensions=(".swift",), skip_marked=True):
     """Return {email: {"name", "commits", "added", "removed", "files"}} for HEAD's history."""
     ignored = {a.lower() for a in ignored}
     extensions = tuple(extensions)
@@ -74,7 +80,7 @@ def collect(excludes, since="", include_merges=False, ignored=(), extensions=(".
             person(name, email)["commits"] += 1
 
     # Pass 2: line counts, with excluded paths filtered out by git's own glob pathspec.
-    pathspec = ["--", "."] + [f":(glob,exclude){p}" for p in excludes]
+    pathspec = ["--", "."] + [f":(glob,exclude){p}" for p in excludes] + (MARKED_EXCLUDES if skip_marked else [])
     out = git("log", *filters, "-M", "--numstat", "-z", "--format=%x1e%aN%x1f%aE", *pathspec)
     for record in out.split("\x1e")[1:]:
         header, _, body = record.partition("\0")
@@ -177,13 +183,14 @@ def main():
     if git("rev-parse", "--is-shallow-repository").strip() == "true":
         sys.exit("::error::Shallow clone: totals would be wrong. Set fetch-depth: 0 on actions/checkout.")
 
-    excludes = DEFAULT_EXCLUDES if env("FC_DEFAULT_EXCLUDES", "true") == "true" else []
-    excludes = excludes + [p.strip() for p in env("FC_EXCLUDE", "").splitlines() if p.strip()]
+    use_defaults = env("FC_DEFAULT_EXCLUDES", "true") == "true"
+    excludes = (DEFAULT_EXCLUDES if use_defaults else []) + [
+        p.strip() for p in env("FC_EXCLUDE", "").splitlines() if p.strip()]
     ignored = [a.strip() for a in env("FC_IGNORE_AUTHORS", "").splitlines() if a.strip()]
     ignored += [env("FC_SELF_EMAIL")] if env("FC_SELF_EMAIL") else []  # the action's own commits
     extensions = env("FC_EXTENSIONS", "").split() or [".swift"]
     stats = collect(excludes, env("FC_SINCE", ""), env("FC_INCLUDE_MERGES", "false") == "true",
-                    ignored, extensions)
+                    ignored, extensions, skip_marked=use_defaults)
     label = "Swift" if extensions == [".swift"] else "Code"
     max_rows = int(env("FC_MAX_ROWS", "20"))
     token, repo = env("FC_TOKEN", ""), env("GITHUB_REPOSITORY", "")

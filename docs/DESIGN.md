@@ -21,7 +21,7 @@ FairCommit's only claim to novelty is **iOS-aware filtering**.
 Two `git log` passes over `HEAD`, both with `--use-mailmap`, `--no-merges` (unless `include-merges`) and `--since`:
 
 1. **Commits:** `--format=%aN%x1f%aE` over all files. A commit that only touches the Xcode project still counts as a commit.
-2. **Lines:** `-M --numstat -z` limited by pathspec `. :(glob,exclude)<pattern>...`. Git applies the exclude globs itself, so pattern semantics are git's (`**/` matches zero or more directories, `*` doesn't cross `/`). No custom glob code.
+2. **Lines:** `-M --numstat -z` limited by pathspec `. :(glob,exclude)<pattern>...`. Git applies the exclude globs itself, so pattern semantics are git's (`**/` matches zero or more directories, `*` doesn't cross `/`). No custom glob code. With default excludes on, the pathspec also has `:(exclude,attr:linguist-generated)` and `:(exclude,attr:linguist-vendored)`, each in its bare and `=true` form, so files the repo's `.gitattributes` marks as generated or vendored are skipped by git too.
 
 | Metric | Rule |
 |---|---|
@@ -38,6 +38,7 @@ Decisions:
 - **Bots:** any name ending in `[bot]`, or an email containing `[bot]@`, is always skipped. That's a suffix check, not an fnmatch glob, because in fnmatch `*[bot]` is a character class matching any name ending in b, o or t.
 - **`since`:** a bare `YYYY-MM-DD` becomes `YYYY-MM-DD 00:00:00`. Git otherwise fills in the *current* time of day, so the same input would give different results depending on when the job ran. The fixture test caught this.
 - **Extensions:** added after the hand check showed a real repo with 9.6k lines of JS that a Swift-only count drops. It also covers Objective-C (`.swift .m .h`).
+- **`.gitattributes` markers:** the repo's own `linguist-generated` / `linguist-vendored` attributes are honoured, the markers GitHub's language bar uses. A bare attribute is "set" while `=true` is a value, so both spellings are listed; `=false` matches neither and stays counted. Git reads the attributes from the checked-out tree and applies today's rules to all of history.
 - **Co-authors:** `Co-authored-by:` trailers are not credited (open question).
 
 Default excludes are in `DEFAULT_EXCLUDES` in [scripts/faircommit.py](../scripts/faircommit.py). The extension filter already drops pbxproj and storyboards from the line counts, so the excludes matter most for **vendored and generated Swift** (Pods, Carthage, `.build`, SourcePackages, SwiftGen/R.swift output) and for the files-touched column.
@@ -82,7 +83,7 @@ Logins come from `noreply` emails without any network call, otherwise from `GET 
 
 ## 6. Validation (done)
 
-1. **Fixture test** ([tests/test_faircommit.py](../tests/test_faircommit.py)), 11 tests: Xcode noise, Pods Swift, generated Swift, a bot, a commit that only touches pbxproj, a rename with +1 line, a binary file, a merge, two emails merged by `.mailmap`, `since`, `ignore-authors`, `extensions`, README rewrite, the no-op rerun, missing markers, and a shallow clone. All pass.
+1. **Fixture test** ([tests/test_faircommit.py](../tests/test_faircommit.py)), 16 tests: Xcode noise, Pods Swift, generated Swift, a bot, a commit that only touches pbxproj, a rename with +1 line, a binary file, a merge, two emails merged by `.mailmap`, `since`, `ignore-authors`, `extensions`, README rewrite, the no-op rerun, missing markers, a shallow clone, and `.gitattributes` generated/vendored markers. All pass.
 2. **Hand check on a real repo** (41-commit SwiftUI app): FairCommit gave 41 commits, +12,443 / −5,834 Swift. An independent count (`git log --numstat` + grep + awk) gave exactly the same. With `extensions: .swift .js`, both gave +22,024 / −15,415. The raw all-files count was +24,236 / −15,721.
 3. **Multi-author ranking evidence** on the public `duckduckgo/iOS` repo (cloned 2026-12-11, 3,923 non-merge commits, 130 people, no `.mailmap`). "Raw" means every file's lines count, as generic tools do:
 

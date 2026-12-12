@@ -128,6 +128,7 @@ Tested on the public [`duckduckgo/iOS`](https://github.com/duckduckgo/iOS) repo 
 | `Pods/`, `Carthage/`, `.build/` | Vendored code, including vendored Swift |
 | `Package.resolved`, `Podfile.lock` | Lock files |
 | SwiftGen / R.swift output | Generated Swift |
+| Marked `linguist-generated` or `linguist-vendored` | Your own `.gitattributes` says it's generated or vendored |
 
 Full method and numbers: [docs/DESIGN.md](docs/DESIGN.md#6-validation-done).
 
@@ -145,6 +146,17 @@ Full method and numbers: [docs/DESIGN.md](docs/DESIGN.md#6-validation-done).
 - uses: Dhruv-Sharma29/FairCommit@v1
   with:
     extensions: .swift .m .h   # columns read "Code" instead of "Swift"
+```
+</details>
+
+<details>
+<summary><b>Skip your own generated code</b></summary>
+
+Mark it in `.gitattributes`, the same way you'd hide it from GitHub's language bar. FairCommit skips it automatically:
+
+```gitattributes
+Sources/Generated/** linguist-generated
+Vendor/**            linguist-vendored
 ```
 </details>
 
@@ -201,7 +213,7 @@ If `main` requires pull requests, the bot can't push. Compute the table without 
 |---|---|---|
 | `extensions` | `.swift` | Extensions whose lines count, space-separated |
 | `exclude` | | Extra [git glob patterns](https://git-scm.com/docs/gitglossary) to ignore, one per line |
-| `default-excludes` | `true` | Apply the built-in iOS exclude list ([see script](scripts/faircommit.py)) |
+| `default-excludes` | `true` | Apply the built-in iOS exclude list ([see script](scripts/faircommit.py)) and skip files `.gitattributes` marks as generated or vendored |
 | `since` | *(all history)* | Only count commits from this date, e.g. `2026-01-01` |
 | `include-merges` | `false` | Count merge commits |
 | `ignore-authors` | | Names or emails to skip, one per line. `*[bot]` accounts are always skipped |
@@ -229,7 +241,7 @@ If `main` requires pull requests, the bot can't push. Compute the table without 
 ## How it counts
 
 - **Commits:** non-merge commits per person, across all files.
-- **Swift + / −:** lines added and removed in `.swift` files outside excluded paths. Renames count only the lines that changed.
+- **Swift + / −:** lines added and removed in `.swift` files outside excluded paths and files your `.gitattributes` marks as `linguist-generated` or `linguist-vendored`. Renames count only the lines that changed.
 - **Files:** distinct non-excluded paths the person changed (any file type).
 - **Share:** each person's Swift lines added, out of everyone's. Rows are sorted by Swift lines added, then commits.
 - **People:** grouped by email after applying `.mailmap`. Emails are never shown.

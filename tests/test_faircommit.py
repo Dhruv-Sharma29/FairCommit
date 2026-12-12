@@ -200,6 +200,28 @@ class FairCommitTest(unittest.TestCase):
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("needs <!-- faircommit:start -->", p.stderr)
 
+    def test_gitattributes_generated_and_vendored_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            r.commit(ALICE, {".gitattributes": "SwiftGen/** linguist-generated\n"
+                                               "Proto/*.swift linguist-generated=true\n"
+                                               "ThirdParty/** linguist-vendored\n"
+                                               "Proto/Keep.swift linguist-generated=false\n",
+                             "App/Real.swift": lines(4),           # counted
+                             "SwiftGen/Assets.swift": lines(100),  # bare attribute: skipped
+                             "Proto/Api.swift": lines(200),        # =true: skipped
+                             "Proto/Keep.swift": lines(3),         # =false overrides: counted
+                             "ThirdParty/Lib.swift": lines(300)})  # vendored: skipped
+            cwd = os.getcwd()
+            os.chdir(d)
+            try:
+                marked = fc.collect([])
+                unmarked = fc.collect([], skip_marked=False)
+            finally:
+                os.chdir(cwd)
+        self.assertEqual(marked["alice@old.com"]["added"], 4 + 3)
+        self.assertEqual(unmarked["alice@old.com"]["added"], 4 + 100 + 200 + 3 + 300)
+
     def test_shallow_clone_fails(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{self.repo.path}", d], check=True)

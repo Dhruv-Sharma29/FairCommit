@@ -10,7 +10,7 @@ inputs:
     description: Extra git glob patterns to ignore, one per line (e.g. "**/Mocks/**").
     default: ""
   default-excludes:
-    description: Apply the built-in iOS exclude list. Set "false" to use only your own patterns.
+    description: Apply the built-in iOS exclude list and skip files .gitattributes marks as linguist-generated or linguist-vendored. Set "false" to use only your own patterns.
     default: "true"
   extensions:
     description: File extensions whose lines count, space-separated (e.g. ".swift .m .h"). Columns read "Code" instead of "Swift" when changed.
