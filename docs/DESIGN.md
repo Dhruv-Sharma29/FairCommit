@@ -12,7 +12,17 @@ The same happens in other ecosystems with lockfiles, build output and vendored c
 
 ## 2. Alternatives and why this is different
 
-- Existing contributor-table Actions on the Marketplace count commits or all lines, with no notion of generated files. *(Survey a few and link them here before promoting v1.)*
+- Existing contributor Actions. Surveyed 2026-12-12 by reading each project's README and, for metrics, its plugin source. Star counts are from that day:
+
+  | Project | What it shows | Basis |
+  |---|---|---|
+  | [akhilmhdh/contributors-readme-action](https://github.com/akhilmhdh/contributors-readme-action) (209★) | Avatar grid in the README | GitHub's contributor API |
+  | [jaywcjlove/github-action-contributors](https://github.com/jaywcjlove/github-action-contributors) (48★) | Contributor image | GitHub's list-contributors API (commit counts) |
+  | [wow-actions/contributors-list](https://github.com/wow-actions/contributors-list) (59★) | `contributors.svg`, optionally sorted by contributions | Same API |
+  | [lowlighter/metrics](https://github.com/lowlighter/metrics) (17.5k★) | `contributors` plugin; optional categories group people by which file globs they touched. `lines` plugin: lines changed across repositories | Git and the API. Categories record who touched files, not how many lines |
+  | [all-contributors](https://github.com/all-contributors/allcontributors.org) (8.1k★) | Contribution types (code, docs, design…) that people add by hand | No counting |
+
+  None of the five shows per-person line counts filtered by file type and generated or vendored noise. This survey is not exhaustive.
 - GitHub's Insights → Contributors graph counts all additions and deletions on the default branch. It can't be filtered and can't go in the README.
 - `git shortlog -sn` by hand: commits only, no line counts, not automated.
 
@@ -44,7 +54,10 @@ Decisions:
 - **`--full-history` on the lines pass:** with a pathspec, `git log` simplifies history. At a merge whose tree matches one parent, it follows only that parent and drops commits that exist only on the other side. The real-repo check on `pallets/click` caught this: 9 commits and 1,184 Python lines were missing. The commits pass has no pathspec, so it was never affected. `test_side_branch_hidden_by_history_simplification_still_counts` covers it.
 - **Presets:** `PRESETS` in the script maps each ecosystem to a label, extensions and excludes. `preset` (default `ios`) takes space-separated names; extensions and excludes are unioned in order. A user's `extensions` replaces the preset's file types but keeps its excludes. `default-excludes: false` drops the preset's excludes and the `.gitattributes` markers. The column label is the preset's (`Swift`, `Kotlin/Java`, `JS/TS`, `Python`, `Go`, `Rust`) for one preset whose extensions weren't changed, otherwise `Code`. That keeps an explicit `extensions: .swift` reading "Swift", as it did before presets. Android's label is `Kotlin/Java` rather than the spec's `Kotlin`, because it counts `.java` too.
 - **Preset open questions, decided:** Django `migrations/` stay counted (people edit them, and no checked repo needed it). `*.d.ts` stays counted (often handwritten). Go's `// Code generated ... DO NOT EDIT.` header is invisible to a path filter, so the README points to `linguist-generated`. `.kts` stays out of android (build config, and the checked repo had none). `uv.lock` was added to python after `pallets/click` turned out to commit one.
-- **Co-authors:** `Co-authored-by:` trailers are not credited (open question).
+- **Co-authors (`co-authors: true`, off by default):** each `Co-authored-by:` person gets the commit and an even share of its lines. Any remainder goes to the first people listed, author first, so totals stay exact. A split rather than full credit because full credit would make the shares add up to more than 100% and the footer total wrong. Trailers are run through `git check-mailmap`, since `%aN`/`%aE` don't mailmap them. The author repeated as a co-author, duplicates and bots are dropped. Off by default so `@v1` users' numbers don't change.
+- **`.git-blame-ignore-revs`:** commits listed there (mass reformats) still count as commits but add no lines or files. Entries need 7+ hex digits, so a short typo can't match many commits by prefix. Tied to `default-excludes`, like the `.gitattributes` markers.
+- **Job summary:** the table is appended to `$GITHUB_STEP_SUMMARY`, so it shows on the run page even when nothing is committed.
+- **Known limit, renames out of excluded folders:** git applies the pathspec before rename detection, so a file moved out of an excluded folder looks newly added and counts in full. Found on `moment/moment` (`qunit.js`, 1,417 lines, 0.16% of the total). Fixing it would mean matching globs in Python instead of git, so it's documented instead.
 
 Default excludes are in `DEFAULT_EXCLUDES` in [scripts/faircommit.py](../scripts/faircommit.py). The extension filter already drops pbxproj and storyboards from the line counts, so the excludes matter most for **vendored and generated Swift** (Pods, Carthage, `.build`, SourcePackages, SwiftGen/R.swift output) and for the files-touched column.
 
@@ -88,7 +101,7 @@ Logins come from `noreply` emails without any network call, otherwise from `GET 
 
 ## 6. Validation (done)
 
-1. **Fixture test** ([tests/test_faircommit.py](../tests/test_faircommit.py)), 21 tests: Xcode noise, Pods Swift, generated Swift, a bot, a commit that only touches pbxproj, a rename with +1 line, a binary file, a merge, two emails merged by `.mailmap`, `since`, `ignore-authors`, `extensions`, README rewrite, the no-op rerun, missing markers, a shallow clone, `.gitattributes` generated/vendored markers, a side branch hidden by history simplification, and every preset (one noise file per pattern, mixed presets, an `extensions` override, labels, an unknown name). All pass.
+1. **Fixture test** ([tests/test_faircommit.py](../tests/test_faircommit.py)), 23 tests: Xcode noise, Pods Swift, generated Swift, a bot, a commit that only touches pbxproj, a rename with +1 line, a binary file, a merge, two emails merged by `.mailmap`, `since`, `ignore-authors`, `extensions`, README rewrite, the no-op rerun, missing markers, a shallow clone, `.gitattributes` generated/vendored markers, a side branch hidden by history simplification, every preset (one noise file per pattern, mixed presets, an `extensions` override, labels, an unknown name), co-author splitting with mailmap, a repeated author and a bot co-author, `.git-blame-ignore-revs` with a short hash and a too-short entry, and the job summary. All pass.
 2. **Hand check on a real repo** (41-commit SwiftUI app): FairCommit gave 41 commits, +12,443 / −5,834 Swift. An independent count (`git log --numstat` + grep + awk) gave exactly the same. With `extensions: .swift .js`, both gave +22,024 / −15,415. The raw all-files count was +24,236 / −15,721.
 3. **Multi-author ranking evidence** on the public `duckduckgo/iOS` repo (cloned 2026-12-11, 3,923 non-merge commits, 130 people, no `.mailmap`). "Raw" means every file's lines count, as generic tools do:
 
@@ -126,6 +139,15 @@ Logins come from `noreply` emails without any network call, otherwise from `GET 
    **What this changes:** on all five repos the noise lists removed **0** code lines. The extension filter did that work, so the preset's main job is choosing the file types. The lists only trimmed the Files column (Gradle wrapper and `.idea` in sunflower, `go.sum` in cobra, three `Cargo.lock` in ripgrep). They stay as a guard for repos that commit build output or vendored code, which none of these well-kept libraries do. **Caveat:** one repo per preset is a small sample.
 
 6. **End to end with `@v1`** in a private test repo: the bot committed the expected table, `[skip ci]` stopped a second run, and a manual rerun gave `changed=false` with no commit.
+7. **Preset on GitHub** (2026-12-12, private repo `faircommit-preset-test`): `@v1` with `preset: android` committed a table headed "Kotlin/Java written" with exactly the expected lines (+10, +6). A 200-line `.kt` file in `build/` and the Gradle wrapper were left out. Side finding: `alice@example.com` and `bob@example.com` belong to real GitHub accounts, so their avatars appeared. Test fixtures should use `.invalid` addresses.
+8. **Presets on messier repos** (2026-12-12, cloned and deleted afterwards). The five libraries in 6.5 commit no build output, so two repos that do were added:
+
+   | Preset | Repo | Lines without excludes | With the preset's excludes | Removed |
+   |---|---|---|---|---|
+   | go | `golang/dep` (204 people, commits `vendor/`) | 361,589 Go | 116,004 Go | 245,585 (68%), all `vendor/` |
+   | web | `moment/moment` (716 people, commits `dist/`, `min/`) | 927,933 JS/TS | 884,595 JS/TS | 43,338 (5%) |
+
+   Here the noise lists do real work: on `golang/dep` two thirds of the Go lines were vendored dependencies. Without excludes, both totals match the hand count exactly. With excludes, `golang/dep` matches a hand count that parses `-z` output the same way, and `moment` is 1,417 lines higher, explained by the rename limit in section 3.
 
 ## 7. Milestones
 
@@ -136,10 +158,8 @@ Logins come from `noreply` emails without any network call, otherwise from `GET 
 - [x] 5. Hand check against a real repo
 - [x] 0. Multi-author ranking evidence (see 6.3)
 - [x] 6. First CI run green on GitHub, tag `v1`
-- [ ] 7. Publish to Marketplace (manual: edit the `v1` release on GitHub and tick "Publish this Action to the GitHub Marketplace")
+- [x] 7. Publish to Marketplace (https://github.com/marketplace/actions/faircommit)
 
 ## 8. Open questions
 
-- Credit `Co-authored-by:` trailers (common after squash merges)?
-- Should the table show percentages?
 - Is "lines added" the right sort for a team that mostly refactors?
