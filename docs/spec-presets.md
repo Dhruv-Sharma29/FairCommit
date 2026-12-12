@@ -1,6 +1,6 @@
 # Spec: language presets
 
-Status: open, not started. Owner: whoever picks it up. Read [DESIGN.md](DESIGN.md) first; it explains how counting works today.
+Status: built 2026-12-12. Decisions and real-repo results are in DESIGN.md sections 3 and 6; this file is kept as the original spec. Read [DESIGN.md](DESIGN.md) first; it explains how counting works today.
 
 ## Goal
 

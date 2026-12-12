@@ -30,8 +30,8 @@ Counts the Swift people actually wrote, and skips Xcode project files, storyboar
 <tr>
 <td width="33%" valign="top">
 
-**Swift only**<br>
-Counts `.swift` lines and filters out Xcode project files, storyboards, vendored and generated code.
+**Code only**<br>
+Counts `.swift` lines and filters out Xcode project files, storyboards, vendored and generated code. [Presets](#recipes) for Android, web, Python, Go and Rust.
 
 </td>
 <td width="33%" valign="top">
@@ -140,6 +140,29 @@ Full method and numbers: [docs/DESIGN.md](docs/DESIGN.md#6-validation-done).
 ## Recipes
 
 <details>
+<summary><b>Android, web, Python, Go or Rust</b></summary>
+
+```yaml
+- uses: Dhruv-Sharma29/FairCommit@v1
+  with:
+    preset: android   # or web, python, go, rust; "ios android" for a mixed repo
+```
+
+Each preset picks the file types and the noise list for its ecosystem:
+
+| Preset | Counts | Skips |
+|---|---|---|
+| `ios` (default) | `.swift` | Xcode projects, storyboards, asset catalogs, Pods, Carthage, SwiftPM build output, `Generated/` |
+| `android` | `.kt` `.java` | `build/`, `.gradle/`, Gradle wrapper, `.idea/`, `generated/`, lockfiles |
+| `web` | `.js` `.jsx` `.ts` `.tsx` `.vue` `.svelte` | `node_modules/`, `dist/`, `build/`, `out/`, `.next/`, `.nuxt/`, `coverage/`, `vendor/`, minified bundles, lockfiles |
+| `python` | `.py` | virtualenvs, `__pycache__/`, `build/`, `dist/`, `*.egg-info/`, protobuf output, lockfiles |
+| `go` | `.go` | `vendor/`, `go.sum`, `*.pb.go` |
+| `rust` | `.rs` | `target/`, `Cargo.lock` |
+
+Go marks generated code with a `// Code generated ... DO NOT EDIT.` header, which a path filter can't see. Mark those files `linguist-generated` in `.gitattributes` (see below).
+</details>
+
+<details>
 <summary><b>Objective-C or mixed projects</b></summary>
 
 ```yaml
@@ -211,9 +234,10 @@ If `main` requires pull requests, the bot can't push. Compute the table without 
 
 | Input | Default | Description |
 |---|---|---|
-| `extensions` | `.swift` | Extensions whose lines count, space-separated |
+| `preset` | `ios` | Ecosystem: `ios`, `android`, `web`, `python`, `go` or `rust`. Space-separated for mixed repos. Picks the file types and the noise list |
+| `extensions` | *(the preset's)* | Extensions whose lines count, space-separated. Replaces the preset's file types but keeps its noise list |
 | `exclude` | | Extra [git glob patterns](https://git-scm.com/docs/gitglossary) to ignore, one per line |
-| `default-excludes` | `true` | Apply the built-in iOS exclude list ([see script](scripts/faircommit.py)) and skip files `.gitattributes` marks as generated or vendored |
+| `default-excludes` | `true` | Apply the preset's exclude list ([see script](scripts/faircommit.py)) and skip files `.gitattributes` marks as generated or vendored |
 | `since` | *(all history)* | Only count commits from this date, e.g. `2026-01-01` |
 | `include-merges` | `false` | Count merge commits |
 | `ignore-authors` | | Names or emails to skip, one per line. `*[bot]` accounts are always skipped |
@@ -241,7 +265,7 @@ If `main` requires pull requests, the bot can't push. Compute the table without 
 ## How it counts
 
 - **Commits:** non-merge commits per person, across all files.
-- **Swift + / −:** lines added and removed in `.swift` files outside excluded paths and files your `.gitattributes` marks as `linguist-generated` or `linguist-vendored`. Renames count only the lines that changed.
+- **Swift + / −:** lines added and removed in `.swift` files (or the chosen preset's file types) outside excluded paths and files your `.gitattributes` marks as `linguist-generated` or `linguist-vendored`. Renames count only the lines that changed.
 - **Files:** distinct non-excluded paths the person changed (any file type).
 - **Share:** each person's Swift lines added, out of everyone's. Rows are sorted by Swift lines added, then commits.
 - **People:** grouped by email after applying `.mailmap`. Emails are never shown.

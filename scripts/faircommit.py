@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""FairCommit: contributor stats for iOS repos, counting Swift and ignoring Xcode noise.
+"""FairCommit: contributor stats that count real code and ignore tooling noise (Swift/Xcode by default).
 
 Run from the root of a git repo. Settings come from FC_* environment variables
 (the action sets them from its inputs). With FC_README unset it only prints the table.
@@ -14,27 +14,49 @@ import sys
 import urllib.parse
 import urllib.request
 
-DEFAULT_EXCLUDES = [
-    "**/*.xcodeproj/**",
-    "**/*.xcworkspace/**",
-    "**/*.storyboard",
-    "**/*.xib",
-    "**/*.xcassets/**",
-    "**/Pods/**",
-    "**/Carthage/**",
-    "**/.build/**",
-    "**/SourcePackages/**",
-    "**/Package.resolved",
-    "**/Podfile.lock",
-    "**/Generated/**",
-    "**/*.generated.swift",
-]
+# Per ecosystem: which files count and which paths are tooling noise.
+# Real-repo checks for each list are in DESIGN.md section 6.
+PRESETS = {
+    "ios": {"label": "Swift", "extensions": [".swift"], "excludes": [
+        "**/*.xcodeproj/**", "**/*.xcworkspace/**", "**/*.storyboard", "**/*.xib", "**/*.xcassets/**",
+        "**/Pods/**", "**/Carthage/**", "**/.build/**", "**/SourcePackages/**", "**/Package.resolved",
+        "**/Podfile.lock", "**/Generated/**", "**/*.generated.swift"]},
+    "android": {"label": "Kotlin/Java", "extensions": [".kt", ".java"], "excludes": [
+        "**/build/**", "**/.gradle/**", "**/gradle/wrapper/**", "**/gradlew", "**/gradlew.bat",
+        "**/.idea/**", "**/*.iml", "**/generated/**", "**/gradle.lockfile"]},
+    "web": {"label": "JS/TS", "extensions": [".js", ".jsx", ".ts", ".tsx", ".vue", ".svelte"], "excludes": [
+        "**/node_modules/**", "**/dist/**", "**/build/**", "**/out/**", "**/.next/**", "**/.nuxt/**",
+        "**/coverage/**", "**/vendor/**", "**/*.min.js", "**/*.bundle.js",
+        "**/package-lock.json", "**/yarn.lock", "**/pnpm-lock.yaml"]},
+    "python": {"label": "Python", "extensions": [".py"], "excludes": [
+        "**/venv/**", "**/.venv/**", "**/__pycache__/**", "**/site-packages/**", "**/build/**",
+        "**/dist/**", "**/*.egg-info/**", "**/*_pb2.py", "**/*_pb2_grpc.py",
+        "**/poetry.lock", "**/Pipfile.lock", "**/uv.lock"]},
+    "go": {"label": "Go", "extensions": [".go"], "excludes": ["**/vendor/**", "**/go.sum", "**/*.pb.go"]},
+    "rust": {"label": "Rust", "extensions": [".rs"], "excludes": ["**/target/**", "**/Cargo.lock"]},
+}
+DEFAULT_EXCLUDES = PRESETS["ios"]["excludes"]
 
 # Files the repo itself marks as generated or vendored in .gitattributes, the same
 # markers GitHub's language bar uses. Both spellings are needed: a bare attribute is
 # "set", while "=true" is a value; "=false" matches neither, so it stays counted.
 MARKED_EXCLUDES = [f":(exclude,attr:linguist-{kind}{value})"
                    for kind in ("generated", "vendored") for value in ("", "=true")]
+
+
+def resolve(preset="ios", extensions="", use_defaults=True):
+    """(extensions, preset excludes, column label) for space-separated preset names.
+    Raises ValueError for an unknown name."""
+    names = list(dict.fromkeys(preset.lower().split())) or ["ios"]
+    for n in names:
+        if n not in PRESETS:
+            raise ValueError(f'Unknown preset "{n}". Use one of: {" ".join(PRESETS)}')
+    chosen = [PRESETS[n] for n in names]
+    exts = extensions.split() or list(dict.fromkeys(e for p in chosen for e in p["extensions"]))
+    excludes = list(dict.fromkeys(x for p in chosen for x in p["excludes"])) if use_defaults else []
+    # A user list equal to the preset's own (e.g. ".swift" with ios) keeps the preset's label.
+    label = chosen[0]["label"] if len(chosen) == 1 and exts == chosen[0]["extensions"] else "Code"
+    return exts, excludes, label
 
 
 def git(*args):
@@ -184,14 +206,15 @@ def main():
         sys.exit("::error::Shallow clone: totals would be wrong. Set fetch-depth: 0 on actions/checkout.")
 
     use_defaults = env("FC_DEFAULT_EXCLUDES", "true") == "true"
-    excludes = (DEFAULT_EXCLUDES if use_defaults else []) + [
-        p.strip() for p in env("FC_EXCLUDE", "").splitlines() if p.strip()]
+    try:
+        extensions, excludes, label = resolve(env("FC_PRESET", "ios"), env("FC_EXTENSIONS", ""), use_defaults)
+    except ValueError as e:
+        sys.exit(f"::error::{e}")
+    excludes += [p.strip() for p in env("FC_EXCLUDE", "").splitlines() if p.strip()]
     ignored = [a.strip() for a in env("FC_IGNORE_AUTHORS", "").splitlines() if a.strip()]
     ignored += [env("FC_SELF_EMAIL")] if env("FC_SELF_EMAIL") else []  # the action's own commits
-    extensions = env("FC_EXTENSIONS", "").split() or [".swift"]
     stats = collect(excludes, env("FC_SINCE", ""), env("FC_INCLUDE_MERGES", "false") == "true",
                     ignored, extensions, skip_marked=use_defaults)
-    label = "Swift" if extensions == [".swift"] else "Code"
     max_rows = int(env("FC_MAX_ROWS", "20"))
     token, repo = env("FC_TOKEN", ""), env("GITHUB_REPOSITORY", "")
     logins = {email: login_for(email, token, repo) for email, _ in ranked(stats)[:max_rows]}

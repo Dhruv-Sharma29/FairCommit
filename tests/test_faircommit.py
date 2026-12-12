@@ -241,6 +241,49 @@ class FairCommitTest(unittest.TestCase):
         self.assertEqual(stats["bob@x.com"]["added"], 6)
         self.assertEqual(stats["carol@x.com"]["added"], 6)
 
+    def test_each_preset_counts_source_and_skips_its_noise(self):
+        for name in fc.PRESETS:
+            with self.subTest(preset=name), tempfile.TemporaryDirectory() as d:
+                exts, excludes, _ = fc.resolve(name)
+                ext = exts[0]
+                files = {f"src/Real{ext}": lines(7)}
+                for pat in excludes:  # one 50-line file inside every noise pattern, e.g. sub/build/x.kt
+                    path = pat.replace("**/", "sub/", 1)
+                    path = (path[:-3] + "/x" + ext if path.endswith("/**") else path).replace("*", "f")
+                    files[path] = lines(50)
+                Fixture(d).commit(ALICE, files)
+                kept = self.collect_in(d, excludes, extensions=exts)["alice@old.com"]
+                raw = self.collect_in(d, [], extensions=exts)["alice@old.com"]
+                self.assertEqual((kept["added"], len(kept["files"])), (7, 1))
+                self.assertEqual(len(raw["files"]), 1 + len(excludes))  # every noise file was really there
+                self.assertGreater(raw["added"], 7)
+
+    def test_resolve_presets(self):
+        self.assertEqual(fc.resolve(), ([".swift"], fc.DEFAULT_EXCLUDES, "Swift"))
+        self.assertEqual(fc.resolve("ios", ".swift")[2], "Swift")  # old explicit default keeps its label
+        self.assertEqual(fc.resolve(" Android ")[::2], ([".kt", ".java"], "Kotlin/Java"))
+        exts, excludes, label = fc.resolve("ios android")
+        self.assertEqual((exts, label), ([".swift", ".kt", ".java"], "Code"))
+        self.assertEqual(excludes, fc.DEFAULT_EXCLUDES + fc.PRESETS["android"]["excludes"])
+        self.assertEqual(fc.resolve("android", ".kt"), ([".kt"], fc.PRESETS["android"]["excludes"], "Code"))
+        self.assertEqual(fc.resolve("python", use_defaults=False), ([".py"], [], "Python"))
+        with self.assertRaises(ValueError):
+            fc.resolve("ios cobol")
+
+    def test_mixed_presets_and_extensions_override(self):
+        with tempfile.TemporaryDirectory() as d:
+            Fixture(d).commit(ALICE, {"App/A.swift": lines(3), "app/B.kt": lines(4), "app/C.java": lines(5),
+                                      "Pods/P.swift": lines(100), "app/build/G.kt": lines(100)})
+            exts, excludes, _ = fc.resolve("ios android")
+            self.assertEqual(self.collect_in(d, excludes, extensions=exts)["alice@old.com"]["added"], 3 + 4 + 5)
+            exts, excludes, _ = fc.resolve("android", ".kt")
+            self.assertEqual(self.collect_in(d, excludes, extensions=exts)["alice@old.com"]["added"], 4)
+
+    def test_unknown_preset_fails(self):
+        p, _ = self.run_script(self.repo.path, FC_PRESET="cobol")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('::error::Unknown preset "cobol". Use one of: ios android web python go rust', p.stderr)
+
     def test_shallow_clone_fails(self):
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{self.repo.path}", d], check=True)
