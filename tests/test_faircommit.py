@@ -241,6 +241,41 @@ class FairCommitTest(unittest.TestCase):
         self.assertEqual(stats["bob@x.com"]["added"], 6)
         self.assertEqual(stats["carol@x.com"]["added"], 6)
 
+    def test_co_authors_split_lines_and_share_commits(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            (r.path / ".mailmap").write_text("Bob <bob@x.com> <bob@old.com>\n")
+            r.commit(ALICE, {"App/A.swift": lines(7)},
+                     msg="Pair work\n\nCo-authored-by: Bobby <bob@old.com>\n"      # mailmapped to bob@x.com
+                         "Co-authored-by: Alice <alice@old.com>\n"                 # the author again: ignored
+                         "Co-authored-by: helper[bot] <1+helper[bot]@users.noreply.github.com>\n")  # bot: ignored
+            r.commit(BOB, {"App/B.swift": lines(3)}, msg="Solo")
+            off = self.collect_in(d, [])
+            on = self.collect_in(d, [], co_authors=True)
+        self.assertEqual((off["alice@old.com"]["added"], off["bob@x.com"]["added"]), (7, 3))
+        # 7 lines split two ways: 4 to the author (remainder goes first), 3 to Bob. Total stays 10.
+        self.assertEqual((on["alice@old.com"]["added"], on["bob@x.com"]["added"]), (4, 3 + 3))
+        self.assertEqual((on["alice@old.com"]["commits"], on["bob@x.com"]["commits"]), (1, 2))
+        self.assertEqual(on["bob@x.com"]["files"], {".mailmap", "App/A.swift", "App/B.swift"})
+        self.assertNotIn("1+helper[bot]@users.noreply.github.com", on)
+
+    def test_blame_ignore_revs_skip_lines_and_summary_shows_table(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            r.commit(ALICE, {"App/A.swift": lines(5)})
+            r.commit(BOB, {"App/A.swift": lines(5, "y")}, msg="Run the formatter")  # rewrites all 5 lines
+            sha = r.run("git", "rev-parse", "HEAD").strip()
+            (r.path / ".git-blame-ignore-revs").write_text(f"# formatter\n{sha[:12]}  # short hash is fine\nabc\n")
+            p, _ = self.run_script(d, GITHUB_STEP_SUMMARY=str(r.path / "summary.md"))
+            summary = (r.path / "summary.md").read_text()
+            off = self.collect_in(d, [])
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("| **Alice** | +5 / −0 |", p.stdout)
+        self.assertIn("| **Bob** | +0 / −0 |", p.stdout)   # still listed: the commit counts, its lines don't
+        self.assertTrue(summary.startswith("## Contributors\n\n| Contributor |"))
+        self.assertIn("| **Alice** | +5 / −0 |", summary)
+        self.assertEqual(off["bob@x.com"]["added"], 5)       # collect() alone doesn't read the file
+
     def test_each_preset_counts_source_and_skips_its_noise(self):
         for name in fc.PRESETS:
             with self.subTest(preset=name), tempfile.TemporaryDirectory() as d:

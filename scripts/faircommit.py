@@ -81,12 +81,40 @@ def is_bot(name, email, ignored):
     return name.lower() in ignored or email.lower() in ignored
 
 
-def collect(excludes, since="", include_merges=False, ignored=(), extensions=(".swift",), skip_marked=True):
-    """Return {email: {"name", "commits", "added", "removed", "files"}} for HEAD's history."""
+TRAILER = re.compile(r"^\s*(.*?)\s*<([^<>\s]+@[^<>\s]+)>\s*$")
+CO_AUTHORS = "%(trailers:key=Co-authored-by,valueonly,separator=%x1d)"
+
+
+def mailmapped(people):
+    """Apply .mailmap to "Name <email>" strings, which git log's %aN/%aE don't do for trailers."""
+    if not people:
+        return {}
+    out = git("check-mailmap", *people).splitlines()
+    return dict(zip(people, out))
+
+
+def ignored_revs(path=".git-blame-ignore-revs"):
+    """Commit hashes listed in the repo's blame-ignore file (mass reformats), lowercased."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            revs = {l.split("#")[0].strip().lower() for l in f}
+    except OSError:
+        return set()
+    # Short entries would match many commits by prefix, so require at least 7 hex digits.
+    return {r for r in revs if len(r) >= 7 and all(c in "0123456789abcdef" for c in r)}
+
+
+def collect(excludes, since="", include_merges=False, ignored=(), extensions=(".swift",), skip_marked=True,
+            co_authors=False, skip_revs=()):
+    """Return {email: {"name", "commits", "added", "removed", "files"}} for HEAD's history.
+    With co_authors, each Co-authored-by person also gets the commit and an even share of its lines.
+    Commits in skip_revs (full or abbreviated hashes) still count as commits but add no lines or files."""
     ignored = {a.lower() for a in ignored}
     extensions = tuple(extensions)
     filters = log_filters(since, include_merges)
+    fmt = "%aN%x1f%aE" + (f"%x1f{CO_AUTHORS}" if co_authors else "")
     stats = {}
+    canon = {}
 
     def person(name, email):
         key = email.lower()
@@ -94,35 +122,62 @@ def collect(excludes, since="", include_merges=False, ignored=(), extensions=(".
             stats[key] = {"name": name, "commits": 0, "added": 0, "removed": 0, "files": set()}
         return stats[key]
 
+    def authors(header):
+        """The commit's people, author first, without bots or duplicates."""
+        name, email, *rest = header.split("\x1f")
+        people = [(name, email)]
+        for raw in (rest[0].split("\x1d") if rest and rest[0] else []):
+            m = TRAILER.match(canon.get(raw, raw))
+            if m:
+                people.append(m.groups())
+        seen, keep = set(), []
+        for n, e in people:
+            if e.lower() not in seen and not is_bot(n, e, ignored):
+                seen.add(e.lower())
+                keep.append(person(n, e))
+        return keep
+
     # Pass 1: commit counts over all files, so a commit that only touches the
     # Xcode project still counts as a commit.
-    for line in git("log", *filters, "--format=%aN%x1f%aE").splitlines():
-        name, email = line.split("\x1f")
-        if not is_bot(name, email, ignored):
-            person(name, email)["commits"] += 1
+    # split("\n"), not splitlines(): splitlines also breaks on the \x1d trailer separator.
+    lines = git("log", *filters, f"--format={fmt}").split("\n")[:-1]
+    if co_authors:
+        canon = mailmapped(sorted({t for l in lines for t in l.split("\x1f")[2].split("\x1d") if t}))
+    for line in lines:
+        for p in authors(line):
+            p["commits"] += 1
 
     # Pass 2: line counts, with excluded paths filtered out by git's own glob pathspec.
     pathspec = ["--", "."] + [f":(glob,exclude){p}" for p in excludes] + (MARKED_EXCLUDES if skip_marked else [])
-    out = git("log", *filters, "--full-history", "-M", "--numstat", "-z", "--format=%x1e%aN%x1f%aE", *pathspec)
+    skip_revs = tuple(skip_revs)
+    out = git("log", *filters, "--full-history", "-M", "--numstat", "-z", f"--format=%x1e%H%x1f{fmt}", *pathspec)
     for record in out.split("\x1e")[1:]:
         header, _, body = record.partition("\0")
-        name, email = header.split("\x1f")
-        if is_bot(name, email, ignored):
+        sha, _, header = header.partition("\x1f")
+        people = authors(header)
+        if not people or (skip_revs and sha.startswith(skip_revs)):
             continue
-        p = person(name, email)
+        added = removed = 0
+        files = set()
         tokens = iter(body.lstrip("\n").split("\0"))
         for tok in tokens:
             tok = tok.lstrip("\n")
             if not tok:
                 continue
-            added, removed, path = tok.split("\t", 2)
+            a, r, path = tok.split("\t", 2)
             if not path:  # rename: "add\tdel\t\0old\0new"
                 next(tokens)
                 path = next(tokens)
-            p["files"].add(path)
-            if path.endswith(extensions) and added != "-":  # "-" marks a binary file
-                p["added"] += int(added)
-                p["removed"] += int(removed)
+            files.add(path)
+            if path.endswith(extensions) and a != "-":  # "-" marks a binary file
+                added += int(a)
+                removed += int(r)
+        # Split evenly; any remainder goes to the first people listed (author first), so totals stay exact.
+        k = len(people)
+        for i, p in enumerate(people):
+            p["files"] |= files
+            p["added"] += added // k + (i < added % k)
+            p["removed"] += removed // k + (i < removed % k)
     return stats
 
 
@@ -214,12 +269,16 @@ def main():
     ignored = [a.strip() for a in env("FC_IGNORE_AUTHORS", "").splitlines() if a.strip()]
     ignored += [env("FC_SELF_EMAIL")] if env("FC_SELF_EMAIL") else []  # the action's own commits
     stats = collect(excludes, env("FC_SINCE", ""), env("FC_INCLUDE_MERGES", "false") == "true",
-                    ignored, extensions, skip_marked=use_defaults)
+                    ignored, extensions, skip_marked=use_defaults, co_authors=env("FC_CO_AUTHORS", "false") == "true",
+                    skip_revs=ignored_revs() if use_defaults else ())
     max_rows = int(env("FC_MAX_ROWS", "20"))
     token, repo = env("FC_TOKEN", ""), env("GITHUB_REPOSITORY", "")
     logins = {email: login_for(email, token, repo) for email, _ in ranked(stats)[:max_rows]}
     table = render(stats, max_rows, label, logins)
     print(table)
+    if env("GITHUB_STEP_SUMMARY"):  # the run's summary page, so PR and dry runs still show the table
+        with open(env("GITHUB_STEP_SUMMARY"), "a", encoding="utf-8") as f:
+            f.write(f"## Contributors\n\n{table}\n")
 
     readme = env("FC_README", "")
     changed = False

@@ -132,6 +132,7 @@ Every other preset was checked the same way on a public repo (`android/sunflower
 | `Package.resolved`, `Podfile.lock` | Lock files |
 | SwiftGen / R.swift output | Generated Swift |
 | Marked `linguist-generated` or `linguist-vendored` | Your own `.gitattributes` says it's generated or vendored |
+| Commits listed in `.git-blame-ignore-revs` | Mass reformats: one person "writes" every line the formatter touched |
 
 Full method and numbers: [docs/DESIGN.md](docs/DESIGN.md#6-validation-done).
 
@@ -208,6 +209,31 @@ The file needs the same two markers.
 </details>
 
 <details>
+<summary><b>Pair programming (credit co-authors)</b></summary>
+
+```yaml
+- uses: Dhruv-Sharma29/FairCommit@v1
+  with:
+    co-authors: true
+```
+
+Everyone in a commit's `Co-authored-by:` lines gets the commit, and its lines are split evenly between the author and co-authors, so totals and shares stay exact. GitHub adds these lines when you squash-merge a PR with several authors.
+</details>
+
+<details>
+<summary><b>Skip a formatter run</b></summary>
+
+List the commit in `.git-blame-ignore-revs`, the file GitHub's blame view already uses:
+
+```
+# Ran swift-format over everything
+3f9a1c27e0b4d5...
+```
+
+The commit still counts as a commit, but its lines and files don't. Entries need at least 7 hex digits. Turned off with `default-excludes: false`.
+</details>
+
+<details>
 <summary><b>Protected main branch</b></summary>
 
 If `main` requires pull requests, the bot can't push. Compute the table without committing, then open a PR with it using another action:
@@ -243,6 +269,7 @@ If `main` requires pull requests, the bot can't push. Compute the table without 
 | `default-excludes` | `true` | Apply the preset's exclude list ([see script](scripts/faircommit.py)) and skip files `.gitattributes` marks as generated or vendored |
 | `since` | *(all history)* | Only count commits from this date, e.g. `2026-01-01` |
 | `include-merges` | `false` | Count merge commits |
+| `co-authors` | `false` | Credit `Co-authored-by:` trailers. Each co-author gets the commit; its lines are split evenly |
 | `ignore-authors` | | Names or emails to skip, one per line. `*[bot]` accounts are always skipped |
 
 **Table**
@@ -267,11 +294,12 @@ If `main` requires pull requests, the bot can't push. Compute the table without 
 
 ## How it counts
 
-- **Commits:** non-merge commits per person, across all files.
-- **Code + / −:** lines added and removed in the preset's file types (`.swift` by default) outside excluded paths and files your `.gitattributes` marks as `linguist-generated` or `linguist-vendored`. Renames count only the lines that changed.
+- **Commits:** non-merge commits per person, across all files. With `co-authors: true`, co-authors get the commit too.
+- **Code + / −:** lines added and removed in the preset's file types (`.swift` by default) outside excluded paths and files your `.gitattributes` marks as `linguist-generated` or `linguist-vendored`. Commits listed in `.git-blame-ignore-revs` add no lines. Renames count only the lines that changed, except a file moved out of an excluded folder, which counts in full because git filters paths before it detects renames.
 - **Files:** distinct non-excluded paths the person changed (any file type).
 - **Share:** each person's code lines added, out of everyone's. Rows are sorted by lines added, then commits.
 - **People:** grouped by email after applying `.mailmap`. Emails are never shown.
+- **Job summary:** the table is also written to the workflow run's summary page, so pull-request runs and `commit: false` runs show it too.
 - **Avatars:** from GitHub `noreply` emails directly, otherwise from the commit API. Anyone not linked to a GitHub account gets GitHub's grey placeholder and no profile link.
 
 <details>

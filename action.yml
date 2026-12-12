@@ -24,6 +24,9 @@ inputs:
   include-merges:
     description: Count merge commits.
     default: "false"
+  co-authors:
+    description: Credit Co-authored-by trailers. Each co-author gets the commit, and its lines are split evenly so totals stay exact.
+    default: "false"
   ignore-authors:
     description: Names or emails to skip, one per line. Accounts ending in [bot] are always skipped.
     default: ""
@@ -73,6 +76,7 @@ runs:
         FC_EXTENSIONS: ${{ inputs.extensions }}
         FC_SINCE: ${{ inputs.since }}
         FC_INCLUDE_MERGES: ${{ inputs.include-merges }}
+        FC_CO_AUTHORS: ${{ inputs.co-authors }}
         FC_IGNORE_AUTHORS: ${{ inputs.ignore-authors }}
         FC_MAX_ROWS: ${{ inputs.max-rows }}
         FC_README: ${{ inputs.readme }}
