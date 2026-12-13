@@ -57,6 +57,14 @@ Decisions:
 - **Co-authors (`co-authors: true`, off by default):** each `Co-authored-by:` person gets the commit and an even share of its lines. Any remainder goes to the first people listed, author first, so totals stay exact. A split rather than full credit because full credit would make the shares add up to more than 100% and the footer total wrong. Trailers are run through `git check-mailmap`, since `%aN`/`%aE` don't mailmap them. The author repeated as a co-author, duplicates and bots are dropped. Off by default so `@v1` users' numbers don't change.
 - **`.git-blame-ignore-revs`:** commits listed there (mass reformats) still count as commits but add no lines or files. Entries need 7+ hex digits, so a short typo can't match many commits by prefix. Tied to `default-excludes`, like the `.gitattributes` markers.
 - **Job summary:** the table is appended to `$GITHUB_STEP_SUMMARY`, so it shows on the run page even when nothing is committed.
+- **v1.2.0 features** (spec: [spec-v1.2.md](spec-v1.2.md)). The roadmap's six releases shipped together:
+  - **Files** counts code files only, so it agrees with the line columns. The only change in existing numbers.
+  - **Duplicate warnings** group rows by casefolded name and by GitHub login, ignoring case. Overlapping groups are merged, so one person gets one warning. The login part caught "Edward G" and "Edward Girling" on `pallets/click`, the same account under different names. Rows are never merged.
+  - **Tests column** uses a third `git log` pass limited to the test globs, so git matches globs exactly as in the line count. Python's fnmatch treats `**` differently.
+  - **Still in code** runs `git blame -w -M -C` per file, in a thread pool sized at 2 per CPU. blame applies `.mailmap`, checked on git 2.54. It stops on any unresolvable or abbreviated hash in an ignore file, so FairCommit writes resolved full hashes to its own file in `.git/`.
+  - **Reviews** use GraphQL `reviews(first: 50)`. Cost is about PRs × 50 / 100 points, so ~0.5 points per PR against `GITHUB_TOKEN`'s 1,000 points per hour per repository (GitHub docs, 2026-12-13). `latestReviews` would be cheaper, but it undercounted on `pallets/click` (davidism 22 instead of 24). PRs are ordered by last update; paging stops once a page's oldest update is before `since`, because a PR can't be merged after its last update. Any submitted review counts, comment-only included.
+  - **PR comment** uses `HEAD^1..HEAD^2` on the PR merge commit, and finds its own comment by a hidden marker. On GitHub, `contents: read` plus `pull-requests: write` was enough. The comment's author is the token's owner (`github-actions`), so the heading names FairCommit.
+- **Ranking by lines added (decided):** removed lines stay visible but don't affect rank or share. If they did, `git rm` on a big folder would be the cheapest way to climb the table. Refactoring and reviewing show up through "Still in code" and "Reviews" instead.
 - **Known limit, renames out of excluded folders:** git applies the pathspec before rename detection, so a file moved out of an excluded folder looks newly added and counts in full. Found on `moment/moment` (`qunit.js`, 1,417 lines, 0.16% of the total). Fixing it would mean matching globs in Python instead of git, so it's documented instead.
 
 Default excludes are in `DEFAULT_EXCLUDES` in [scripts/faircommit.py](../scripts/faircommit.py). The extension filter already drops pbxproj and storyboards from the line counts, so the excludes matter most for **vendored and generated Swift** (Pods, Carthage, `.build`, SourcePackages, SwiftGen/R.swift output) and for the files-touched column.
@@ -101,7 +109,7 @@ Logins come from `noreply` emails without any network call, otherwise from `GET 
 
 ## 6. Validation (done)
 
-1. **Fixture test** ([tests/test_faircommit.py](../tests/test_faircommit.py)), 23 tests: Xcode noise, Pods Swift, generated Swift, a bot, a commit that only touches pbxproj, a rename with +1 line, a binary file, a merge, two emails merged by `.mailmap`, `since`, `ignore-authors`, `extensions`, README rewrite, the no-op rerun, missing markers, a shallow clone, `.gitattributes` generated/vendored markers, a side branch hidden by history simplification, every preset (one noise file per pattern, mixed presets, an `extensions` override, labels, an unknown name), co-author splitting with mailmap, a repeated author and a bot co-author, `.git-blame-ignore-revs` with a short hash and a too-short entry, and the job summary. All pass.
+1. **Fixture test** ([tests/test_faircommit.py](../tests/test_faircommit.py)), 34 tests: Xcode noise, Pods Swift, generated Swift, a bot, a commit that only touches pbxproj, a rename with +1 line, a binary file, a merge, two emails merged by `.mailmap`, `since`, `ignore-authors`, `extensions`, README rewrite, the no-op rerun, missing markers, a shallow clone, `.gitattributes` generated/vendored markers, a side branch hidden by history simplification, every preset (one noise file per pattern, mixed presets, an `extensions` override, labels, an unknown name), co-author splitting with mailmap, a repeated author and a bot co-author, `.git-blame-ignore-revs` with a short hash and a too-short entry, the job summary, relative `since`, code-only Files, duplicate warnings (name, noreply login, looked-up login, silenced by `.mailmap`), the Tests column with co-authors, extra columns in the table, JSON with and without emails, a PR's own range, blame with `.mailmap` and an ignored reformat, review counting from recorded GraphQL pages, and comment updating. All pass.
 2. **Hand check on a real repo** (41-commit SwiftUI app): FairCommit gave 41 commits, +12,443 / −5,834 Swift. An independent count (`git log --numstat` + grep + awk) gave exactly the same. With `extensions: .swift .js`, both gave +22,024 / −15,415. The raw all-files count was +24,236 / −15,721.
 3. **Multi-author ranking evidence** on the public `duckduckgo/iOS` repo (cloned 2026-12-11, 3,923 non-merge commits, 130 people, no `.mailmap`). "Raw" means every file's lines count, as generic tools do:
 
@@ -149,6 +157,13 @@ Logins come from `noreply` emails without any network call, otherwise from `GET 
 
    Here the noise lists do real work: on `golang/dep` two thirds of the Go lines were vendored dependencies. Without excludes, both totals match the hand count exactly. With excludes, `golang/dep` matches a hand count that parses `-z` output the same way, and `moment` is 1,417 lines higher, explained by the rename limit in section 3.
 
+9. **v1.2.0 checks** (2026-12-13, clones deleted afterwards):
+   - **`ios-objc` on `CocoaLumberjack`** (231 people, mixed Objective-C and Swift): 88,131 Swift/ObjC lines, matching a `--full-history` hand count exactly. The Swift-only default counts 6,468, and only 4 of the `ios-objc` top 10 are in its top 10. The `ios-objc` #1 is #33 Swift-only.
+   - **Tests column on `pallets/click`**: 26,380 of 60,492 Python lines are tests, matching a hand count exactly.
+   - **Still in code on `CocoaLumberjack`**: everyone's surviving lines add up to 38,909, exactly the line count of the counted files. On `duckduckgo/iOS` (1,202 Swift files) blame took 25 s with 8 workers and 74 s with 2 on a 10-core laptop.
+   - **Reviews on `pallets/click` since 2026-01-01** (191 merged PRs): PRs merged and PRs reviewed match an independent `gh pr list` count for all 54 people. The only difference is Copilot's reviewer bot, which FairCommit skips. 18 people only reviewed and got their own rows. The run took 35 s: 2 GraphQL pages and about 30 REST login lookups.
+   - **PR comment on GitHub** (private repo `faircommit-preset-test`, PR #1): the bot posted one comment with only the PR's commits. A second push updated the same comment. A job with `pull-requests: read`, standing in for a fork PR, got 403 and fell back to the summary with a notice. A real fork PR wasn't tested: it needs a second account.
+
 ## 7. Milestones
 
 - [x] 1. Script works locally
@@ -162,4 +177,5 @@ Logins come from `noreply` emails without any network call, otherwise from `GET 
 
 ## 8. Open questions
 
-- Is "lines added" the right sort for a team that mostly refactors?
+- Which columns does the iOS team actually read? Ask before adding more.
+- Should a team ever rank by "Still in code" instead of lines added? Not until a team asks.
