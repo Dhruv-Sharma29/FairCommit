@@ -2,6 +2,14 @@
 
 `v1` always points at the latest 1.x release. Pin an exact tag, such as `@v1.2.0`, for numbers that never change under you.
 
+## v1.2.1 (2026-12-13)
+
+Fixes from the v1.2.0 review. No change to the README table.
+
+- **PR comment mode turns off `surviving` and `reviews`.** Both cover the whole repo, so a comment headed "contributors in this pull request" listed every reviewer in the repo. They now print a notice and stay off for that run. Without a token, PR comment mode puts the table in the job summary instead of trying to call the API.
+- **Failed login lookups are reported.** One notice gives the number of lookups that failed (network or rate limit). Those people show no avatar, and with `reviews: true` their reviews land on a separate `@login` row.
+- **Only the bot's own PR comment is updated.** A person's pasted copy of the comment, with the same hidden marker, is no longer picked, and the misleading fork notice that followed it is gone.
+
 ## v1.2.0 (2026-12-13)
 
 ### Changes in numbers

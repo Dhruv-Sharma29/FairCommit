@@ -272,7 +272,7 @@ jobs:
           pr-comment: true
 ```
 
-Pull requests from forks get a read-only token, so there the table goes to the run's job summary with a notice. Don't switch to `pull_request_target` to get around this: it gives a write token to workflows triggered from forks. The comment's author is the token's owner, `github-actions`. A GitHub App's token in `token` makes it show the app's name.
+`surviving` and `reviews` cover the whole repo, so they're turned off in this mode. Pull requests from forks get a read-only token, so there the table goes to the run's job summary with a notice. Don't switch to `pull_request_target` to get around this: it gives a write token to workflows triggered from forks. The comment's author is the token's owner, `github-actions`. A GitHub App's token in `token` makes it show the app's name.
 </details>
 
 <details>
@@ -389,7 +389,7 @@ If `main` requires pull requests, the bot can't push. Compute the table without 
 - **Possible duplicates:** rows with the same name (ignoring case and spacing) or the same GitHub login get a warning in the log and the job summary, with a ready-to-paste `.mailmap` line. Rows are never merged automatically, since two people can share a name.
 - **Tests** (`show-tests`): lines added in code files under the test paths, split between co-authors like other lines. Rust unit tests inside `src/` (`#[cfg(test)]`) can't be told apart by path, so they count as code only.
 - **Still in code** (`surviving`): lines in today's code files that `git blame -w -M -C` gives to each person, with `.mailmap` applied and `.git-blame-ignore-revs` skipped. Only commit authors get credit, never co-authors. Ignores `since`. One `git blame` per file, in parallel: 25 seconds for 1,200 Swift files on a laptop.
-- **PRs merged / Reviews** (`reviews`): merged PRs each person authored, and how many different PRs they reviewed (any submitted review, comment-only included). Self-reviews and bots are skipped. People who only review get a row with zero lines. Uses about one GraphQL point per 2 PRs plus one REST call per row; `GITHUB_TOKEN` allows 1,000 of each per hour per repository. If the limit is hit, the columns are skipped with a notice.
+- **PRs merged / Reviews** (`reviews`): merged PRs each person authored, and how many different PRs they reviewed (any submitted review, comment-only included). Self-reviews and bots are skipped. People who only review get a row with zero lines. Uses about one GraphQL point per 2 PRs plus one REST call per row; `GITHUB_TOKEN` allows 1,000 of each per hour per repository. If the limit is hit, the columns are skipped with a notice. Failed login lookups are counted in a notice too, since those people's reviews land on a separate row.
 - **Avatars:** from GitHub `noreply` emails directly, otherwise from the commit API. Anyone not linked to a GitHub account gets GitHub's grey placeholder and no profile link.
 
 <details>
