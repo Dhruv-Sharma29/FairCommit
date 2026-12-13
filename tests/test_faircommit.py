@@ -449,12 +449,13 @@ class FairCommitTest(unittest.TestCase):
         def fake_api(url, token, data=None, method=None):
             calls.append((method or "GET", url.split("/repos/o/r")[1]))
             if method == "POST":
-                comments.append({"id": 7, "body": data["body"]})
+                comments.append({"id": 7, "body": data["body"], "user": {"type": "Bot"}})
                 return {"html_url": "u/7"}
             if method == "PATCH":
                 comments[0]["body"] = data["body"]
                 return {"html_url": "u/7"}
-            return [{"id": 1, "body": "unrelated"}] + comments
+            pasted = {"id": 2, "body": fc.PR_MARKER + "\ncopied by a person", "user": {"type": "User"}}
+            return [{"id": 1, "body": "unrelated", "user": {"type": "User"}}, pasted] + comments
         real, fc.api = fc.api, fake_api
         try:
             fc.upsert_comment("t", "o/r", 5, fc.PR_MARKER + "\nfirst")
@@ -464,6 +465,38 @@ class FairCommitTest(unittest.TestCase):
         self.assertEqual(calls, [("GET", "/issues/5/comments?per_page=100&page=1"), ("POST", "/issues/5/comments"),
                                  ("GET", "/issues/5/comments?per_page=100&page=1"), ("PATCH", "/issues/comments/7")])
         self.assertEqual([c["body"] for c in comments], [fc.PR_MARKER + "\nsecond"])
+
+    def test_pr_comment_turns_off_repo_wide_columns(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            r.commit(ALICE, {"App/Base.swift": lines(5)})
+            r.run("git", "checkout", "-q", "-b", "feature")
+            r.commit(BOB, {"App/F.swift": lines(3)})
+            r.run("git", "checkout", "-q", "main")
+            r.run("git", "merge", "-q", "--no-ff", "--no-edit", "feature", env=r.author_env(DAVE))
+            event = r.path / "event.json"
+            event.write_text('{"pull_request": {"number": 1}}')
+            p, _ = self.run_script(d, GITHUB_EVENT_NAME="pull_request", GITHUB_EVENT_PATH=str(event),
+                                   FC_PR_COMMENT="true", FC_REVIEWS="true", FC_SURVIVING="true", FC_TOKEN="")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("so surviving and reviews are turned off for this run", p.stdout)
+        self.assertIn("| **Bob** | +3 / −0 |", p.stdout)          # only the PR's commits
+        self.assertNotIn("Alice", p.stdout)
+        self.assertNotIn("Still in code", p.stdout)
+        self.assertNotIn("Reviews", p.stdout)
+        self.assertIn("pr-comment needs a token", p.stdout)        # no token: no network call, summary only
+
+    def test_failed_login_lookups_are_counted(self):
+        def failing(url, token, data=None, method=None):
+            raise OSError("rate limited")
+        real, fc.api = fc.api, failing
+        before = fc.lookup_failures
+        try:
+            self.assertIsNone(fc.login_for("a@x.com", "t", "o/r"))   # failed lookup
+            self.assertEqual(fc.login_for("5+amy@users.noreply.github.com", "t", "o/r"), "amy")  # no network
+        finally:
+            fc.api = real
+        self.assertEqual(fc.lookup_failures - before, 1)
 
     def test_each_preset_counts_source_and_skips_its_noise(self):
         for name in fc.PRESETS:

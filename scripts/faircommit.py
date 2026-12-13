@@ -281,8 +281,12 @@ def api(url, token, data=None, method=None):
         return json.load(r)
 
 
+lookup_failures = 0  # login lookups that failed (network, rate limit), as opposed to "no account"
+
+
 def login_for(email, token="", repo=""):
     """GitHub login for a commit email, or None. Noreply emails need no network."""
+    global lookup_failures
     m = NOREPLY.match(email)
     if m:
         return m.group(1)
@@ -293,6 +297,7 @@ def login_for(email, token="", repo=""):
         commits = api(url, token)
         login = (commits[0].get("author") or {}).get("login") if commits else None
     except (OSError, ValueError, LookupError):  # network, JSON or shape problems: just skip the avatar
+        lookup_failures += 1
         return None
     return login if login and LOGIN.match(login) else None
 
@@ -493,7 +498,8 @@ def upsert_comment(token, repo, number, body):
     while True:
         comments = api(f"{base}/{number}/comments?per_page=100&page={page}", token)
         for c in comments:
-            if c.get("body", "").startswith(PR_MARKER):
+            # Only a bot's comment: a person who pasted the table must not have theirs edited (and can't be).
+            if (c.get("user") or {}).get("type") == "Bot" and c.get("body", "").startswith(PR_MARKER):
                 return api(f"{base}/comments/{c['id']}", token, {"body": body}, "PATCH")["html_url"]
         if len(comments) < 100:
             return api(f"{base}/{number}/comments", token, {"body": body}, "POST")["html_url"]
@@ -540,16 +546,21 @@ def main():
             sys.exit("::error::pr-comment needs the PR merge commit that actions/checkout checks out by default.")
         else:
             rev_range = "HEAD^1..HEAD^2"  # refs/pull/N/merge: base is the first parent, the PR head the second
+            # Both columns cover the whole repo (blame at HEAD, every merged PR), not this PR's commits.
+            off = [name for var, name in (("FC_SURVIVING", "surviving"), ("FC_REVIEWS", "reviews")) if flag(var)]
+            if off:
+                print(f"::notice::pr-comment counts only this PR's commits, so {' and '.join(off)} "
+                      f"{'is' if len(off) == 1 else 'are'} turned off for this run.")
 
     stats = collect(excludes, since, flag("FC_INCLUDE_MERGES"), ignored, extensions, skip_marked=use_defaults,
                     co_authors=flag("FC_CO_AUTHORS"), skip_revs=skip_revs, tests=tests, rev_range=rev_range)
-    if flag("FC_SURVIVING"):
+    if flag("FC_SURVIVING") and not pr_mode:
         surviving(stats, extensions, excludes, use_defaults, ignored, skip_revs)
         columns.append("surviving")
 
     max_rows = int(env("FC_MAX_ROWS", "20"))
     token, repo = env("FC_TOKEN", ""), env("GITHUB_REPOSITORY", "")
-    want_reviews = flag("FC_REVIEWS")
+    want_reviews = flag("FC_REVIEWS") and not pr_mode
     # Reviews are matched by login, so every row needs one; otherwise only the rows shown.
     lookup = ranked(stats) if want_reviews else ranked(stats)[:max_rows]
     logins = {email: login_for(email, token, repo) for email, _ in lookup}
@@ -564,6 +575,10 @@ def main():
             except (OSError, ValueError, LookupError, TypeError) as e:  # rate limit, permissions, network
                 print(f"::notice::Could not read pull requests ({e}); skipping the PRs merged and Reviews columns.")
     logins.update({email: login_for(email) for email in stats if email not in logins})  # noreply only, no network
+    if lookup_failures:
+        print(f"::notice::{lookup_failures} GitHub login lookup{'s' if lookup_failures != 1 else ''} failed "
+              "(network or rate limit). Those people show no avatar"
+              + (", and their reviews land on a separate @login row." if want_reviews else "."))
 
     table = render(stats, max_rows, label, logins, columns)
     print(table)
@@ -586,7 +601,9 @@ def main():
                 f.write(doc + "\n")
 
     changed = False
-    if pr_mode:
+    if pr_mode and not (token and repo):
+        print("::notice::pr-comment needs a token and GITHUB_REPOSITORY; the table is in the job summary.")
+    elif pr_mode:
         number = pr_number()
         # The comment's author is whoever owns the token (github-actions for GITHUB_TOKEN), so name it here.
         body = f"{PR_MARKER}\n### FairCommit: contributors in this pull request\n\n{table}\n"
