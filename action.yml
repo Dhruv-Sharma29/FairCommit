@@ -7,7 +7,7 @@ branding:
 
 inputs:
   preset:
-    description: Ecosystem to count, space-separated for mixed repos (e.g. "ios android"). One of ios, android, web, python, go, rust. Picks the file types and the noise list.
+    description: Ecosystem to count, space-separated for mixed repos (e.g. "ios android"). One of ios, ios-objc, android, web, python, go, rust. Picks the file types and the noise list.
     default: "ios"
   exclude:
     description: Extra git glob patterns to ignore, one per line (e.g. "**/Mocks/**").
@@ -30,6 +30,27 @@ inputs:
   ignore-authors:
     description: Names or emails to skip, one per line. Accounts ending in [bot] are always skipped.
     default: ""
+  show-tests:
+    description: Add a Tests column with lines added under test paths (they stay in the main total too).
+    default: "false"
+  tests:
+    description: Test paths as git globs, one per line. Empty uses the preset's (e.g. "**/*Tests/**" for ios).
+    default: ""
+  surviving:
+    description: Add a "Still in code" column, each person's lines still at HEAD by git blame. Ignores since. One git process per file, so it is slower on big repos.
+    default: "false"
+  reviews:
+    description: Add "PRs merged" and "Reviews" columns from the GitHub API. Needs pull-requests read permission.
+    default: "false"
+  json-file:
+    description: Also write the stats as one-line JSON to this file (schema 1) and to the json output. Empty means off.
+    default: ""
+  json-emails:
+    description: Include emails in the JSON. Off by default because the file may end up in a public repo.
+    default: "false"
+  pr-comment:
+    description: On pull_request events, post the PR's own contributors as one comment (updated on each push) instead of editing a file. Needs pull-requests write permission.
+    default: "false"
   max-rows:
     description: Maximum rows in the table.
     default: "20"
@@ -62,6 +83,9 @@ outputs:
   changed:
     description: '"true" if the table changed.'
     value: ${{ steps.stats.outputs.changed }}
+  json:
+    description: The JSON stats, when json-file is set. Large repos should read the file instead (outputs have a size cap).
+    value: ${{ steps.stats.outputs.json }}
 
 runs:
   using: composite
@@ -84,7 +108,19 @@ runs:
         FC_MARKER_END: ${{ inputs.marker-end }}
         FC_TOKEN: ${{ inputs.token }}
         FC_SELF_EMAIL: ${{ inputs.committer-email }}
-      run: python3 "$GITHUB_ACTION_PATH/scripts/faircommit.py"
+        FC_SHOW_TESTS: ${{ inputs.show-tests }}
+        FC_TESTS: ${{ inputs.tests }}
+        FC_SURVIVING: ${{ inputs.surviving }}
+        FC_REVIEWS: ${{ inputs.reviews }}
+        FC_JSON_FILE: ${{ inputs.json-file }}
+        FC_JSON_EMAILS: ${{ inputs.json-emails }}
+        FC_PR_COMMENT: ${{ inputs.pr-comment }}
+      run: |
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          echo "::error::FairCommit supports Linux and macOS runners."
+          exit 1
+        fi
+        python3 "$GITHUB_ACTION_PATH/scripts/faircommit.py"
 
     - if: steps.stats.outputs.changed == 'true' && inputs.commit == 'true'
       shell: bash

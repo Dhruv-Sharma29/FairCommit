@@ -31,9 +31,34 @@ jobs:
         with:
           readme: smoke.md
           commit: "false"
+          json-file: stats.json
+          show-tests: "true"
+          surviving: "true"
 
-      - name: Check the table was written
+      - name: Check the table and JSON were written
+        env:
+          JSON_OUTPUT: ${{ steps.fc.outputs.json }}
         run: |
           test "${{ steps.fc.outputs.changed }}" = "true"
           grep -q "| Contributor | Swift written | Share |" smoke.md
+          jq -e '.schema == 1 and .label == "Swift" and (.contributors | length) >= 1' stats.json
+          jq -e '.contributors[0] | has("tests_added") and has("surviving") and (has("email") | not)' stats.json
+          printf '%s' "$JSON_OUTPUT" | jq -e '.schema == 1'
           cat smoke.md
+
+  macos:
+    # The action is meant to run on Linux and macOS runners; this checks the macOS side end to end.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: printf '# Smoke\n<!-- faircommit:start -->\n<!-- faircommit:end -->\n' > smoke.md
+      - id: fc
+        uses: ./
+        with:
+          readme: smoke.md
+          commit: "false"
+      - run: |
+          test "${{ steps.fc.outputs.changed }}" = "true"
+          grep -q "| Contributor | Swift written | Share |" smoke.md

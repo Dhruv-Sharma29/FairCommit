@@ -2,6 +2,8 @@
 
 Run: python3 -m unittest discover tests
 """
+import datetime
+import json
 import os
 import subprocess
 import sys
@@ -107,9 +109,10 @@ class FairCommitTest(unittest.TestCase):
     def test_default_counts(self):
         self.assertEqual(self.summary(), {
             # Carol's side-branch README commit is reachable from main, so it counts: 3 commits.
+            # Files counts code files only: Carol's PNG and README don't count.
             "Alice": (2, 12, 1, 1),
             "Bob": (3, 5, 0, 1),
-            "Carol": (3, 1, 0, 3),
+            "Carol": (3, 1, 0, 1),
         })
 
     def test_merges_counted_when_asked(self):
@@ -119,7 +122,7 @@ class FairCommitTest(unittest.TestCase):
         # Commits 1-4 are dated Jan 1-4.
         self.assertEqual(self.summary(since="2025-01-05"), {
             "Bob": (2, 0, 0, 0),
-            "Carol": (3, 1, 0, 3),
+            "Carol": (3, 1, 0, 1),
         })
 
     def test_ignore_authors(self):
@@ -138,7 +141,7 @@ class FairCommitTest(unittest.TestCase):
     def test_render_order_rows_and_footer(self):
         # Swift added: Alice 12, Bob 5, Carol 1, total 18.
         lines = fc.render(fc.collect(fc.DEFAULT_EXCLUDES), max_rows=2).splitlines()
-        self.assertEqual(lines[0], "| Contributor | Swift written | Share | Commits | Files |")
+        self.assertEqual(lines[0], "| Contributor | Swift written | Share | Commits | Swift files |")
         self.assertEqual(lines[2:4], ["| **Alice** | +12 / −1 | `███████▁▁▁` 67% | 2 | 1 |",
                                       "| **Bob** | +5 / −0 | `███▁▁▁▁▁▁▁` 28% | 3 | 1 |"])
         self.assertIn("3 contributors (1 more not shown) · 18 Swift lines added", lines[-1])
@@ -218,13 +221,16 @@ class FairCommitTest(unittest.TestCase):
         self.assertEqual(unmarked["alice@old.com"]["added"], 4 + 100 + 200 + 3 + 300)
 
     @staticmethod
-    def collect_in(path, *args, **kw):
+    def run_in(path, fn, *args, **kw):
         cwd = os.getcwd()
         os.chdir(path)
         try:
-            return fc.collect(*args, **kw)
+            return fn(*args, **kw)
         finally:
             os.chdir(cwd)
+
+    def collect_in(self, path, *args, **kw):
+        return self.run_in(path, fc.collect, *args, **kw)
 
     def test_side_branch_hidden_by_history_simplification_still_counts(self):
         # A merge whose tree equals one parent makes `git log -- <paths>` skip the other side.
@@ -256,7 +262,7 @@ class FairCommitTest(unittest.TestCase):
         # 7 lines split two ways: 4 to the author (remainder goes first), 3 to Bob. Total stays 10.
         self.assertEqual((on["alice@old.com"]["added"], on["bob@x.com"]["added"]), (4, 3 + 3))
         self.assertEqual((on["alice@old.com"]["commits"], on["bob@x.com"]["commits"]), (1, 2))
-        self.assertEqual(on["bob@x.com"]["files"], {".mailmap", "App/A.swift", "App/B.swift"})
+        self.assertEqual(on["bob@x.com"]["files"], {"App/A.swift", "App/B.swift"})
         self.assertNotIn("1+helper[bot]@users.noreply.github.com", on)
 
     def test_blame_ignore_revs_skip_lines_and_summary_shows_table(self):
@@ -276,6 +282,189 @@ class FairCommitTest(unittest.TestCase):
         self.assertIn("| **Alice** | +5 / −0 |", summary)
         self.assertEqual(off["bob@x.com"]["added"], 5)       # collect() alone doesn't read the file
 
+    def dated_commit(self, r, who, files, days_ago, msg="change"):
+        """Commit with author and committer dates set relative to now (Fixture uses fixed 2025 dates)."""
+        for rel, content in files.items():
+            (r.path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (r.path / rel).write_text(content)
+        when = (datetime.datetime.now() - datetime.timedelta(days=days_ago)).strftime("%Y-%m-%dT%H:%M:%S")
+        r.run("git", "add", "-A")
+        r.run("git", "commit", "-q", "-m", msg, env={"GIT_AUTHOR_NAME": who[0], "GIT_AUTHOR_EMAIL": who[1],
+              "GIT_COMMITTER_NAME": who[0], "GIT_COMMITTER_EMAIL": who[1],
+              "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+
+    def test_relative_since(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            self.dated_commit(r, ALICE, {"App/Old.swift": lines(9)}, days_ago=40)
+            self.dated_commit(r, BOB, {"App/New.swift": lines(4)}, days_ago=5)
+            stats = self.collect_in(d, [], since="30 days ago")
+            cutoff = self.run_in(d, fc.since_cutoff, "30 days ago")
+        self.assertEqual({k: v["added"] for k, v in stats.items()}, {"bob@x.com": 4})
+        age = datetime.datetime.now(datetime.timezone.utc) - cutoff
+        self.assertTrue(datetime.timedelta(days=29, hours=23) < age < datetime.timedelta(days=30, minutes=1))
+
+    def test_files_column_counts_code_files_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            Fixture(d).commit(ALICE, {"App/A.swift": lines(2), "README.md": lines(5), "icon.png": b"\x89PNG\x00"})
+            self.assertEqual(self.collect_in(d, [])["alice@old.com"]["files"], {"App/A.swift"})
+
+    def test_duplicate_identities(self):
+        stats = {
+            "alice@old.com": {"name": "Alice  Smith", "commits": 5},
+            "alice@new.com": {"name": "alice smith", "commits": 9},
+            "123+bob@users.noreply.github.com": {"name": "Bob", "commits": 2},
+            "bob@users.noreply.github.com": {"name": "Robert", "commits": 1},
+            "carol@x.com": {"name": "Carol", "commits": 3},
+            "dave@x.com": {"name": "Dave", "commits": 3},
+        }
+        stats["eddie@work.com"] = {"name": "Edward G", "commits": 4}
+        stats["99+rowlando@users.noreply.github.com"] = {"name": "Edward Girling", "commits": 26}
+        found = sorted(fc.duplicates(stats, {"eddie@work.com": "Rowlando"}))  # login case differs
+        self.assertEqual(found, [
+            (["123+bob@users.noreply.github.com", "bob@users.noreply.github.com"],
+             "Bob <123+bob@users.noreply.github.com> <bob@users.noreply.github.com>"),
+            (["99+rowlando@users.noreply.github.com", "eddie@work.com"],
+             "Edward Girling <99+rowlando@users.noreply.github.com> <eddie@work.com>"),
+            (["alice@new.com", "alice@old.com"], "alice smith <alice@new.com> <alice@old.com>"),
+        ])
+
+    def test_duplicate_warning_and_mailmap_silences_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            r.commit(ALICE, {"App/A.swift": lines(2)})
+            r.commit(("Alice", "alice@laptop.com"), {"App/B.swift": lines(1)})
+            summary = r.path / "summary.md"
+            p, _ = self.run_script(d, GITHUB_STEP_SUMMARY=str(summary))
+            self.assertIn("::warning::Possibly one person with several emails", p.stdout)
+            self.assertIn("Alice <alice@laptop.com> <alice@old.com>", summary.read_text())
+            (r.path / ".mailmap").write_text("Alice <alice@laptop.com> <alice@old.com>\n")
+            p, _ = self.run_script(d)
+            self.assertNotIn("::warning::", p.stdout)
+
+    def test_tests_column_uses_globs_and_splits_co_authors(self):
+        with tempfile.TemporaryDirectory() as d:
+            Fixture(d).commit(ALICE, {"App/A.swift": lines(5), "AppTests/ATests.swift": lines(7),
+                                      "AppTests/fixture.json": lines(50)},
+                              msg="Work\n\nCo-authored-by: Bob <bob@x.com>\n")
+            stats = self.collect_in(d, [], tests=fc.test_globs("ios"), co_authors=True)
+        self.assertEqual(fc.test_globs("ios android"), ["**/*Tests/**", "**/src/test/**", "**/src/androidTest/**"])
+        # 7 test lines split two ways (4 + 3); they stay in the main total (12 split 6 + 6) too.
+        self.assertEqual((stats["alice@old.com"]["tests_added"], stats["bob@x.com"]["tests_added"]), (4, 3))
+        self.assertEqual((stats["alice@old.com"]["added"], stats["bob@x.com"]["added"]), (6, 6))
+
+    def test_render_extra_columns(self):
+        stats = {"a@x.com": {"name": "A", "commits": 2, "added": 10, "removed": 1, "files": {"x.swift"},
+                             "tests_added": 3, "surviving": 8, "prs": 1, "reviews": 4}}
+        out = fc.render(stats, 5, columns=["tests_added", "surviving", "prs", "reviews"]).splitlines()
+        self.assertEqual(out[0], "| Contributor | Swift written | Share | Commits | Swift files | Tests |"
+                                 " Still in code | PRs merged | Reviews |")
+        self.assertEqual(out[1], "|:--|--:|:--|--:|--:|--:|--:|--:|--:|")
+        self.assertTrue(out[2].endswith("| 2 | 1 | 3 | 8 | 1 | 4 |"))
+
+    def test_json_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            r.commit(ALICE, {"App/A.swift": lines(3), "AppTests/T.swift": lines(2)})
+            out = r.path / "stats.json"
+            p, gh = self.run_script(d, FC_JSON_FILE=str(out), FC_SHOW_TESTS="true")
+            doc = json.loads(out.read_text())
+            p2, _ = self.run_script(d, FC_JSON_FILE=str(out), FC_JSON_EMAILS="true")
+            with_emails = json.loads(out.read_text())
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual((doc["schema"], doc["label"], doc["presets"], doc["since"]), (1, "Swift", ["ios"], None))
+        self.assertEqual(doc["totals"], {"contributors": 1, "commits": 1, "added": 5, "removed": 0})
+        self.assertEqual(doc["contributors"], [{"name": "Alice", "login": None, "commits": 1, "added": 5,
+                                                "removed": 0, "files": 2, "tests_added": 2}])
+        self.assertNotIn("alice@old.com", json.dumps(doc))
+        self.assertEqual(with_emails["contributors"][0]["email"], "alice@old.com")
+        self.assertIn("json=" + json.dumps(doc, separators=(",", ":"), ensure_ascii=False).split('"generated_at"')[0],
+                      gh)
+
+    def test_rev_range_counts_only_the_pull_request(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            r.commit(ALICE, {"App/Base.swift": lines(20)})
+            r.run("git", "checkout", "-q", "-b", "feature")
+            r.commit(BOB, {"App/Feature.swift": lines(6)})
+            r.commit(CAROL, {"App/Feature.swift": lines(8)})
+            r.run("git", "checkout", "-q", "main")
+            r.commit(DAVE, {"App/Other.swift": lines(3)})                 # on the base branch, not in the PR
+            r.run("git", "merge", "-q", "--no-ff", "--no-edit", "feature", env=r.author_env(DAVE))  # like refs/pull/N/merge
+            stats = self.collect_in(d, [], rev_range="HEAD^1..HEAD^2")
+        self.assertEqual({k: (v["commits"], v["added"]) for k, v in stats.items()},
+                         {"bob@x.com": (1, 6), "carol@x.com": (1, 2)})
+
+    def test_surviving_lines_by_blame(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = Fixture(d)
+            (r.path / ".mailmap").write_text("Alice <alice@new.com> <alice@old.com>\n")
+            r.commit(ALICE, {"App/A.swift": lines(10), "Pods/P.swift": lines(100), "README.md": lines(30)})
+            r.commit(BOB, {"App/A.swift": lines(6) + "b1\nb2\n"})          # replaces Alice's last 4 lines with 2
+            r.commit(CAROL, {"App/A.swift": lines(6, "y") + "b1\nb2\n"},  # a reformat of Alice's 6 lines
+                     msg="Format")
+            fmt = r.run("git", "rev-parse", "HEAD").strip()
+            (r.path / ".git-blame-ignore-revs").write_text(f"{fmt[:10]}\nabc\n0000000000000000\n")
+            stats = self.collect_in(d, fc.DEFAULT_EXCLUDES)
+            plain = self.run_in(d, fc.surviving, {k: dict(v) for k, v in stats.items()}, [".swift"],
+                                fc.DEFAULT_EXCLUDES)
+            ignoring = self.run_in(d, lambda: fc.surviving(stats, [".swift"], fc.DEFAULT_EXCLUDES,
+                                                           skip_revs=fc.ignored_revs()))
+        # Pods and README don't count; Bob's 2 lines survive, the reformat owns the other 6.
+        self.assertEqual({k: v["surviving"] for k, v in plain.items()},
+                         {"alice@new.com": 0, "bob@x.com": 2, "carol@x.com": 6})
+        # With the reformat ignored (short hash resolved, bad entries dropped), blame passes the
+        # 6 lines back to Alice, under her .mailmap email like her row.
+        self.assertEqual({k: v["surviving"] for k, v in ignoring.items()},
+                         {"alice@new.com": 6, "bob@x.com": 2, "carol@x.com": 0})
+
+    def test_count_reviews_from_recorded_pages(self):
+        def pr(merged, author, reviews, updated=None):
+            return {"mergedAt": merged, "updatedAt": updated or merged, "author": author,
+                    "reviews": {"nodes": [{"state": s, "author": a} for a, s in reviews]}}
+        u = lambda login: {"__typename": "User", "login": login}
+        bot = {"__typename": "Bot", "login": "dependabot"}
+        pages = [{"nodes": [
+            pr("2026-12-01T10:00:00Z", u("alice"), [(u("bob"), "APPROVED"), (u("bob"), "COMMENTED"),
+                                                    (u("alice"), "COMMENTED"), (u("carol"), "PENDING")]),
+            pr("2026-11-20T10:00:00Z", bot, [(u("bob"), "APPROVED")]),
+            pr("2026-11-10T10:00:00Z", u("bob"), [(u("carol"), "CHANGES_REQUESTED"), (bot, "COMMENTED")]),
+        ], "pageInfo": {"hasNextPage": False}},
+            {"nodes": [pr("2025-01-01T10:00:00Z", u("alice"), [(u("bob"), "APPROVED")])],
+             "pageInfo": {"hasNextPage": False}}]
+        cutoff = datetime.datetime(2026, 1, 1, tzinfo=datetime.timezone.utc)
+        prs, reviews = fc.count_reviews(pages, cutoff)
+        self.assertEqual(prs, {"alice": 1, "bob": 1})        # the bot's PR and the 2025 PR don't count
+        self.assertEqual(reviews, {"bob": 2, "carol": 1})    # bob once per PR; self-review and pending skipped
+        stats = {"alice@x.com": {"name": "Alice", "commits": 3, "added": 9, "removed": 0, "files": set(),
+                                 "tests_added": 0}}
+        logins = {"alice@x.com": "alice"}
+        fc.add_reviews(stats, logins, prs, reviews)
+        self.assertEqual((stats["alice@x.com"]["prs"], stats["alice@x.com"]["reviews"]), (1, 0))
+        self.assertEqual((stats["@bob"]["name"], stats["@bob"]["prs"], stats["@bob"]["reviews"]), ("bob", 1, 2))
+        self.assertEqual(logins["@carol"], "carol")
+
+    def test_pr_comment_updates_one_comment(self):
+        calls, comments = [], []
+        def fake_api(url, token, data=None, method=None):
+            calls.append((method or "GET", url.split("/repos/o/r")[1]))
+            if method == "POST":
+                comments.append({"id": 7, "body": data["body"]})
+                return {"html_url": "u/7"}
+            if method == "PATCH":
+                comments[0]["body"] = data["body"]
+                return {"html_url": "u/7"}
+            return [{"id": 1, "body": "unrelated"}] + comments
+        real, fc.api = fc.api, fake_api
+        try:
+            fc.upsert_comment("t", "o/r", 5, fc.PR_MARKER + "\nfirst")
+            fc.upsert_comment("t", "o/r", 5, fc.PR_MARKER + "\nsecond")
+        finally:
+            fc.api = real
+        self.assertEqual(calls, [("GET", "/issues/5/comments?per_page=100&page=1"), ("POST", "/issues/5/comments"),
+                                 ("GET", "/issues/5/comments?per_page=100&page=1"), ("PATCH", "/issues/comments/7")])
+        self.assertEqual([c["body"] for c in comments], [fc.PR_MARKER + "\nsecond"])
+
     def test_each_preset_counts_source_and_skips_its_noise(self):
         for name in fc.PRESETS:
             with self.subTest(preset=name), tempfile.TemporaryDirectory() as d:
@@ -289,8 +478,9 @@ class FairCommitTest(unittest.TestCase):
                 Fixture(d).commit(ALICE, files)
                 kept = self.collect_in(d, excludes, extensions=exts)["alice@old.com"]
                 raw = self.collect_in(d, [], extensions=exts)["alice@old.com"]
+                every = self.collect_in(d, [], extensions=("",))["alice@old.com"]  # "" matches any path
                 self.assertEqual((kept["added"], len(kept["files"])), (7, 1))
-                self.assertEqual(len(raw["files"]), 1 + len(excludes))  # every noise file was really there
+                self.assertEqual(len(every["files"]), 1 + len(excludes))  # every noise file was really there
                 self.assertGreater(raw["added"], 7)
 
     def test_resolve_presets(self):
@@ -317,7 +507,7 @@ class FairCommitTest(unittest.TestCase):
     def test_unknown_preset_fails(self):
         p, _ = self.run_script(self.repo.path, FC_PRESET="cobol")
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn('::error::Unknown preset "cobol". Use one of: ios android web python go rust', p.stderr)
+        self.assertIn('::error::Unknown preset "cobol". Use one of: ios ios-objc android web python go rust', p.stderr)
 
     def test_shallow_clone_fails(self):
         with tempfile.TemporaryDirectory() as d:
